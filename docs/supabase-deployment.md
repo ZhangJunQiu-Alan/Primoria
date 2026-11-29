@@ -252,3 +252,28 @@ account and its courses/sessions were removed; all 1,470 global media rows and
 the Agent audit trail were preserved. Password-reset email remains unconfigured
 pending SES sender/template credentials. Private release manifests, validation,
 restore and smoke evidence are under `.private/deployment/20261029/`.
+
+## 2026-11-29 idle-backoff hotfix
+
+Idle workers had been polling Supabase through Supavisor at roughly 14.7
+statements per second (about 650 MB/day of pooler egress), which pushed the
+Free-plan organization over its egress quota and restricted every project in
+it. Commit `baa675e0` adds idle backoff for job claims, a separate exhausted-lease
+sweep, batched heartbeats, cached readiness snapshots and longer pool lifetimes.
+It sits directly on the running release commit `eaf2fd5f`.
+
+Release `20261129-idle-backoff-baa675e0` was copied from
+`20261029-controls-eaf2fd5f` with only the 30 changed files added. Each image
+was layered on the verified running image: Web (`next build`), Agent and the
+shared worker image. No dependency or schema changes were made, so the isolated
+restore drill was skipped. A pre-deploy custom dump (TOC verified) and an
+incremental Storage backup of 1,487 objects ran first. In-image tests passed
+in each new image: worker polling, job-queue health and readiness specs, and
+the Agent runtime-worker unit. Agent, the three workers, Web and Caddy were
+recreated with health waits and automatic rollback to the previous release.
+All six services are healthy, and `https://primoria.app/` and `/api/health`
+return 200. Measured `primoria_runtime` statements fell from 14.7/s before
+activation to about 1.1/s right after it. Rollback means re-pointing
+`/srv/primoria/current` and running compose from
+`/srv/primoria/releases/20261029-controls-eaf2fd5f`. The private record is
+under `.private/deployment/20261129-idle-backoff/`.
