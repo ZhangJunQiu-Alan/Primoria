@@ -58,11 +58,14 @@ export function getKnowledgeGraphPool() {
   if (!process.env.DATABASE_URL) throw new Error("Missing DATABASE_URL");
 
   if (!globalForKnowledgeGraph.primoriaKnowledgeGraphPool) {
-    globalForKnowledgeGraph.primoriaKnowledgeGraphPool = new Pool({
+    const pool = new Pool({
       connectionString: process.env.DATABASE_URL,
       max: 4,
+      idleTimeoutMillis: 60_000,
       ssl: getNodePostgresSsl(),
     });
+    pool.on("error", (error) => console.error("[knowledge-graph] idle database connection failed", error.message));
+    globalForKnowledgeGraph.primoriaKnowledgeGraphPool = pool;
   }
 
   return globalForKnowledgeGraph.primoriaKnowledgeGraphPool;

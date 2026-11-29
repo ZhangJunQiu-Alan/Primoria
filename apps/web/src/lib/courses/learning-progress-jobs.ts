@@ -75,7 +75,6 @@ export type EnqueueLearningProgressJobResult =
 export const LEASE_DURATION_MS = 5 * 60_000;
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 export const MAX_WORKER_ATTEMPTS = 2;
-export const WORKER_IDLE_POLL_MS = 2_500;
 const LEASE_SECONDS = LEASE_DURATION_MS / 1_000;
 
 const leaseExpiryExpr = sql.raw(`now() + interval '${LEASE_SECONDS} seconds'`);
@@ -163,11 +162,8 @@ export async function enqueueLearningProgressJob(
 
 // ── Claim & lease ────────────────────────────────────────────────────────────
 
-/** Atomically claim one eligible job with FOR UPDATE SKIP LOCKED. Eligible:
- * queued, or running with an expired lease and remaining attempts. */
-export async function claimNextLearningProgressJob({ workerId }: { workerId: string }): Promise<LearningProgressClaim | undefined> {
+export async function failExhaustedLearningProgressJobs(): Promise<void> {
   requireDatabase();
-
   // Fail any expired jobs that have exhausted their retry budget.
   await getDb().execute(sql`
     update learning_progress_jobs
@@ -186,6 +182,15 @@ export async function claimNextLearningProgressJob({ workerId }: { workerId: str
       and lease_expires_at < now()
       and attempts >= max_attempts
   `);
+}
+
+/** Atomically claim one eligible job with FOR UPDATE SKIP LOCKED. Eligible:
+ * queued, or running with an expired lease and remaining attempts. */
+export async function claimNextLearningProgressJob(
+  { workerId, expireExhausted = true }: { workerId: string; expireExhausted?: boolean },
+): Promise<LearningProgressClaim | undefined> {
+  requireDatabase();
+  if (expireExhausted) await failExhaustedLearningProgressJobs();
 
   const leaseToken = newLeaseToken();
   const result = await getDb().execute(sql`

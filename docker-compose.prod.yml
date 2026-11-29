@@ -11,6 +11,11 @@ x-db-env: &db-env
   DATABASE_URL: postgresql://primoria_runtime:${POSTGRES_RUNTIME_PASSWORD}@postgres:5432/primoria
   DATABASE_SSL: disable
 
+x-worker-env: &worker-env
+  <<: *db-env
+  WORKER_IDLE_POLL_MS: ${WORKER_IDLE_POLL_MS:-2500}
+  WORKER_IDLE_POLL_MAX_MS: ${WORKER_IDLE_POLL_MAX_MS:-30000}
+
 x-migration-db-env: &migration-db-env
   DATABASE_URL: postgresql://primoria_migrator:${POSTGRES_MIGRATOR_PASSWORD}@postgres:5432/primoria
   DATABASE_SSL: disable
@@ -190,6 +195,8 @@ services:
       PRIMORIA_AGENT_INTERNAL_SECRET: ${PRIMORIA_AGENT_INTERNAL_SECRET:?set PRIMORIA_AGENT_INTERNAL_SECRET in .env}
       AGENT_DATABASE_POOL_MAX: ${AGENT_DATABASE_POOL_MAX:-}
       AGENT_RUN_CONCURRENCY: ${AGENT_RUN_CONCURRENCY:-2}
+      AGENT_RUN_POLL_MS: ${AGENT_RUN_POLL_MS:-250}
+      AGENT_RUN_POLL_MAX_MS: ${AGENT_RUN_POLL_MAX_MS:-30000}
       AGENT_RUN_MAX_ATTEMPTS: ${AGENT_RUN_MAX_ATTEMPTS:-2}
       AGENT_RUN_LEASE_MS: ${AGENT_RUN_LEASE_MS:-30000}
       AGENT_SHUTDOWN_GRACE_MS: ${AGENT_SHUTDOWN_GRACE_MS:-30000}
@@ -220,7 +227,7 @@ services:
     image: primoria-worker
     restart: unless-stopped
     environment:
-      <<: *db-env
+      <<: *worker-env
       DATABASE_POOL_MAX: "3"
       AI_PROVIDER: ${AI_PROVIDER:-openai-compatible}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -246,7 +253,7 @@ services:
     image: primoria-worker
     restart: unless-stopped
     environment:
-      <<: *db-env
+      <<: *worker-env
       DATABASE_POOL_MAX: "3"
     command: ["pnpm", "--filter", "@primoria/web", "worker:learning-progress"]
     healthcheck: *worker-healthcheck
@@ -263,7 +270,7 @@ services:
     image: primoria-worker
     restart: unless-stopped
     environment:
-      <<: *db-env
+      <<: *worker-env
       DATABASE_POOL_MAX: "3"
       AI_PROVIDER: ${AI_PROVIDER:-openai-compatible}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}

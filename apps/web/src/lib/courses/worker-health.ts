@@ -1,22 +1,23 @@
 import { writeFile } from "node:fs/promises";
+import { sql } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { workerHeartbeats } from "../db/schema";
+import type { JobQueueName } from "./job-queue-health";
+import { startWorkerTimer } from "./worker-polling";
 
 const HEARTBEAT_FILE = "/tmp/primoria-worker-ready";
 const WRITE_INTERVAL_MS = 10_000;
-let lastWriteAt = 0;
 
-export async function recordWorkerHeartbeat(workerType: string, workerId: string): Promise<void> {
-  const now = Date.now();
-  if (now - lastWriteAt < WRITE_INTERVAL_MS) return;
-  const timestamp = new Date(now);
-  await getDb()
-    .insert(workerHeartbeats)
-    .values({ workerType, workerId, heartbeatAt: timestamp, updatedAt: timestamp })
-    .onConflictDoUpdate({
-      target: workerHeartbeats.workerType,
-      set: { workerId, heartbeatAt: timestamp, updatedAt: timestamp },
-    });
-  await writeFile(HEARTBEAT_FILE, timestamp.toISOString(), { mode: 0o600 });
-  lastWriteAt = now;
+export function startWorkerHeartbeat(workerTypes: JobQueueName[], workerId: string, onError: (error: unknown) => void) {
+  return startWorkerTimer(async () => {
+    const timestamp = new Date();
+    await getDb()
+      .insert(workerHeartbeats)
+      .values(workerTypes.map((workerType) => ({ workerType, workerId, heartbeatAt: sql`now()`, updatedAt: sql`now()` })))
+      .onConflictDoUpdate({
+        target: workerHeartbeats.workerType,
+        set: { workerId, heartbeatAt: sql`now()`, updatedAt: sql`now()` },
+      });
+    await writeFile(HEARTBEAT_FILE, timestamp.toISOString(), { mode: 0o600 });
+  }, WRITE_INTERVAL_MS, onError);
 }

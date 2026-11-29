@@ -821,3 +821,15 @@ a running app (`visualization:eval:attach`) refuses a non-test database unless
   QA remains an explicit Webpack dev-server smoke because QA routes are disabled
   in production. CI also explicitly executes the stale-event reconciliation DB
   regression, which is gated out of the fast unit stage.
+
+### 2026-11-29 idle database polling
+
+- Web and Agent fake-clock tests cover backoff growth, jitter bounds, reset on
+  claim, prompt idle shutdown, and the Agent worker's enqueue wake-up.
+  Web tests also cover readiness cache refresh and batched worker heartbeats
+  during a 30-second idle sleep.
+- The lesson-generation DB suite covers the worker's separate sweep, reclaim
+  with attempts remaining, and the exhausted lease's lesson reset. Isolated
+  DB and HTTP regression gates were blocked locally by sandbox restrictions on
+  PostgreSQL shared memory and loopback sockets. The build gate was blocked by
+  Google Fonts network access.

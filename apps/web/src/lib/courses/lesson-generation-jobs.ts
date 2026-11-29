@@ -92,7 +92,6 @@ export type LessonGenerationCheckpoint = {
 export const LEASE_DURATION_MS = 5 * 60_000;
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 export const MAX_WORKER_ATTEMPTS = 2;
-export const WORKER_IDLE_POLL_MS = 2_500;
 const LEASE_SECONDS = LEASE_DURATION_MS / 1_000;
 
 // Lease expiry is always derived from database time (doc §7.1).
@@ -195,11 +194,8 @@ export async function enqueueLessonGenerationJob(
 
 // ── Claim & lease ────────────────────────────────────────────────────────────
 
-/** Atomically claim one eligible job with FOR UPDATE SKIP LOCKED (doc §7.1).
- * Eligible: queued, or running with an expired lease and remaining attempts. */
-export async function claimNextLessonGenerationJob({ workerId }: { workerId: string }): Promise<LessonGenerationClaim | undefined> {
+export async function failExhaustedLessonGenerationJobs(): Promise<void> {
   requireDatabase();
-
   // Fail any expired jobs that have exhausted their retry budget.
   await getDb().execute(sql`
     with expired as (
@@ -230,6 +226,15 @@ export async function claimNextLessonGenerationJob({ workerId }: { workerId: str
     where id in (select lesson_id from expired)
       and status = 'generating'
   `);
+}
+
+/** Atomically claim one eligible job with FOR UPDATE SKIP LOCKED (doc §7.1).
+ * Eligible: queued, or running with an expired lease and remaining attempts. */
+export async function claimNextLessonGenerationJob(
+  { workerId, expireExhausted = true }: { workerId: string; expireExhausted?: boolean },
+): Promise<LessonGenerationClaim | undefined> {
+  requireDatabase();
+  if (expireExhausted) await failExhaustedLessonGenerationJobs();
 
   const leaseToken = newLeaseToken();
   const result = await getDb().execute(sql`

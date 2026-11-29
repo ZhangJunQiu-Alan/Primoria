@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
+import { createIdleBackoff } from "@primoria/contracts/idle-backoff";
 import { loadLocalEnv } from "../../scripts/load-local-env";
 
 loadLocalEnv();
@@ -9,13 +10,14 @@ import { classifyGenerationError } from "../lib/ai/course-generation/generation-
 import {
   claimNextLearningProgressJob,
   failLearningProgressJob,
+  failExhaustedLearningProgressJobs,
   renewLearningProgressLease,
   HEARTBEAT_INTERVAL_MS,
-  WORKER_IDLE_POLL_MS,
   type LearningProgressClaim,
 } from "../lib/courses/learning-progress-jobs";
 import { processLearningProgressJob } from "../lib/courses/learning-progress-processor";
-import { recordWorkerHeartbeat } from "../lib/courses/worker-health";
+import { startWorkerHeartbeat } from "../lib/courses/worker-health";
+import { EXHAUSTED_LEASE_SWEEP_MS, getWorkerIdlePollIntervals, startWorkerTimer } from "../lib/courses/worker-polling";
 
 // Long-running recoverable Learning-Progress Worker. Owned by the web package;
 // after a learner finishes a lesson it updates concept mastery and records a
@@ -27,7 +29,8 @@ import { recordWorkerHeartbeat } from "../lib/courses/worker-health";
 const WORKER_ID = `progress_worker_${hostname()}_${process.pid}_${randomBytes(3).toString("hex")}`;
 const SHUTDOWN_GRACE_MS = 10_000;
 
-let running = true;
+const shutdownController = new AbortController();
+const pollIntervals = getWorkerIdlePollIntervals();
 
 function log(level: "info" | "warn" | "error", message: string, fields: Record<string, unknown> = {}) {
   const line = { ts: new Date().toISOString(), workerId: WORKER_ID, message, ...fields };
@@ -35,10 +38,6 @@ function log(level: "info" | "warn" | "error", message: string, fields: Record<s
   if (level === "error") console.error(text);
   else if (level === "warn") console.warn(text);
   else console.log(text);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Non-overlapping recursive heartbeat: renews every 60s; on a failed renewal it
@@ -112,23 +111,22 @@ async function processClaim(claim: LearningProgressClaim) {
 }
 
 async function loop() {
-  log("info", "learning progress worker started", { idlePollMs: WORKER_IDLE_POLL_MS });
-  while (running) {
+  log("info", "learning progress worker started", { idlePollMs: pollIntervals.baseMs, idlePollMaxMs: pollIntervals.maxMs });
+  const backoff = createIdleBackoff(pollIntervals);
+  while (!shutdownController.signal.aborted) {
     let claim: LearningProgressClaim | undefined;
     try {
-      claim = await claimNextLearningProgressJob({ workerId: WORKER_ID });
-      await recordWorkerHeartbeat("learningProgress", WORKER_ID).catch((error) => {
-        log("warn", "worker heartbeat write failed", { error: String(error) });
-      });
+      claim = await claimNextLearningProgressJob({ workerId: WORKER_ID, expireExhausted: false });
     } catch (error) {
       log("error", "claim query failed", { error: String(error) });
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
     if (!claim) {
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
+    backoff.reset();
     await processClaim(claim);
   }
   log("info", "learning progress worker stopped");
@@ -136,9 +134,9 @@ async function loop() {
 
 function installSignalHandlers() {
   const shutdown = (signal: string) => {
-    if (!running) return;
+    if (shutdownController.signal.aborted) return;
     log("info", "shutdown signal received; draining", { signal });
-    running = false;
+    shutdownController.abort();
     setTimeout(() => {
       log("info", "grace window elapsed; exiting");
       process.exit(0);
@@ -154,7 +152,17 @@ async function main() {
     process.exit(1);
   }
   installSignalHandlers();
-  await loop();
+  const stopHeartbeat = startWorkerHeartbeat(["learningProgress"], WORKER_ID, (error) => {
+    log("warn", "worker heartbeat write failed", { error: String(error) });
+  });
+  const stopLeaseSweep = startWorkerTimer(failExhaustedLearningProgressJobs, EXHAUSTED_LEASE_SWEEP_MS, (error) => {
+    log("error", "exhausted lease sweep failed", { error: String(error) });
+  });
+  try {
+    await loop();
+  } finally {
+    await Promise.all([stopLeaseSweep(), stopHeartbeat()]);
+  }
   process.exit(0);
 }
 

@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
+import { createIdleBackoff } from "@primoria/contracts/idle-backoff";
 import { loadLocalEnv } from "../../scripts/load-local-env";
 
 loadLocalEnv();
@@ -16,14 +17,15 @@ import { classifyGenerationError } from "../lib/ai/course-generation/generation-
 import {
   claimNextExtractorJob,
   failExtractorJob,
+  failExhaustedExtractorJobs,
   reconcileMissingExtractorJobs,
   renewExtractorLease,
   HEARTBEAT_INTERVAL_MS,
-  WORKER_IDLE_POLL_MS,
   type ExtractorClaim,
 } from "../lib/courses/extractor-jobs";
 import { processExtractorJob } from "../lib/courses/extractor-processor";
-import { recordWorkerHeartbeat } from "../lib/courses/worker-health";
+import { startWorkerHeartbeat } from "../lib/courses/worker-health";
+import { EXHAUSTED_LEASE_SWEEP_MS, getWorkerIdlePollIntervals, startWorkerTimer } from "../lib/courses/worker-polling";
 import {
   claimNextProfileFactIntakeJob,
   failExhaustedProfileFactIntakeJobs,
@@ -57,11 +59,10 @@ const WORKER_ID = `extractor_worker_${hostname()}_${process.pid}_${randomBytes(3
 const SHUTDOWN_GRACE_MS = 10_000;
 const RECONCILE_INTERVAL_MS = 15 * 60_000;
 const RECONCILE_BATCH_SIZE = 100;
-const PROFILE_INTAKE_RECONCILE_INTERVAL_MS = 60_000;
 
-let running = true;
+const shutdownController = new AbortController();
+const pollIntervals = getWorkerIdlePollIntervals();
 let lastReconciledAt = 0;
-let lastProfileIntakeReconciledAt = 0;
 
 function log(level: "info" | "warn" | "error", message: string, fields: Record<string, unknown> = {}) {
   const line = { ts: new Date().toISOString(), workerId: WORKER_ID, message, ...fields };
@@ -73,10 +74,6 @@ function log(level: "info" | "warn" | "error", message: string, fields: Record<s
 
 function errorName(error: unknown) {
   return error instanceof Error ? error.name : "unknown_error";
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Non-overlapping recursive heartbeat: renews every 60s; on a failed renewal it
@@ -274,39 +271,30 @@ async function processProfileIntakeClaim(claim: ProfileFactIntakeClaim) {
   }
 }
 
-async function loop() {
-  log("info", "extractor worker started", { idlePollMs: WORKER_IDLE_POLL_MS });
-  while (running) {
-    if (Date.now() - lastProfileIntakeReconciledAt >= PROFILE_INTAKE_RECONCILE_INTERVAL_MS) {
-      try {
-        const failed = await failExhaustedProfileFactIntakeJobs(RECONCILE_BATCH_SIZE);
-        for (const job of failed) {
-          log("warn", "expired profile intake marked failed", {
-            jobId: job.jobId,
-            ownerId: job.ownerId,
-            sourceKind: job.sourceKind,
-          });
-          if (job.sourceKind === "onboarding") {
-            await buildOnboardingCourseIfReady(job.ownerId).catch((error) => {
-              log("error", "course build after expired profile intake failed", {
-                jobId: job.jobId,
-                ownerId: job.ownerId,
-                errorName: errorName(error),
-              });
-            });
-          }
-        }
-      } catch (error) {
-        log("error", "profile intake reconciliation failed", { errorName: errorName(error) });
-      }
-      try {
-        const failed = await failExhaustedLectureKgJobs(RECONCILE_BATCH_SIZE);
-        if (failed > 0) log("warn", "expired lecture KG jobs marked failed", { failed });
-      } catch (error) {
-        log("error", "lecture KG reconciliation failed", { errorName: errorName(error) });
-      }
-      lastProfileIntakeReconciledAt = Date.now();
+async function reconcileExpiredProfileIntakes() {
+  const failed = await failExhaustedProfileFactIntakeJobs(RECONCILE_BATCH_SIZE);
+  for (const job of failed) {
+    log("warn", "expired profile intake marked failed", {
+      jobId: job.jobId,
+      ownerId: job.ownerId,
+      sourceKind: job.sourceKind,
+    });
+    if (job.sourceKind === "onboarding") {
+      await buildOnboardingCourseIfReady(job.ownerId).catch((error) => {
+        log("error", "course build after expired profile intake failed", {
+          jobId: job.jobId,
+          ownerId: job.ownerId,
+          errorName: errorName(error),
+        });
+      });
     }
+  }
+}
+
+async function loop() {
+  log("info", "extractor worker started", { idlePollMs: pollIntervals.baseMs, idlePollMaxMs: pollIntervals.maxMs });
+  const backoff = createIdleBackoff(pollIntervals);
+  while (!shutdownController.signal.aborted) {
     if (Date.now() - lastReconciledAt >= RECONCILE_INTERVAL_MS) {
       try {
         const queued = await reconcileMissingExtractorJobs(RECONCILE_BATCH_SIZE);
@@ -316,37 +304,34 @@ async function loop() {
       }
       lastReconciledAt = Date.now();
     }
+    if (shutdownController.signal.aborted) break;
     let profileClaim: ProfileFactIntakeClaim | undefined;
     let lectureClaim: LectureKgClaim | undefined;
     let claim: ExtractorClaim | undefined;
     try {
       profileClaim = await claimNextProfileFactIntakeJob({ workerId: WORKER_ID });
-      if (!profileClaim) lectureClaim = await claimNextLectureKgJob({ workerId: WORKER_ID });
-      if (!profileClaim && !lectureClaim) claim = await claimNextExtractorJob({ workerId: WORKER_ID });
-      await Promise.all([
-        recordWorkerHeartbeat("extractor", WORKER_ID),
-        recordWorkerHeartbeat("profileFactIntake", WORKER_ID),
-        recordWorkerHeartbeat("lectureKg", WORKER_ID),
-      ]).catch((error) => {
-        log("warn", "worker heartbeat write failed", { error: String(error) });
-      });
+      if (!profileClaim && !shutdownController.signal.aborted) lectureClaim = await claimNextLectureKgJob({ workerId: WORKER_ID });
+      if (!profileClaim && !lectureClaim && !shutdownController.signal.aborted) claim = await claimNextExtractorJob({ workerId: WORKER_ID, expireExhausted: false });
     } catch (error) {
       log("error", "claim query failed", { error: String(error) });
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
     if (profileClaim) {
+      backoff.reset();
       await processProfileIntakeClaim(profileClaim);
       continue;
     }
     if (lectureClaim) {
+      backoff.reset();
       await processLectureKgClaim(lectureClaim);
       continue;
     }
     if (!claim) {
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
+    backoff.reset();
     await processClaim(claim);
   }
   log("info", "extractor worker stopped");
@@ -354,9 +339,9 @@ async function loop() {
 
 function installSignalHandlers() {
   const shutdown = (signal: string) => {
-    if (!running) return;
+    if (shutdownController.signal.aborted) return;
     log("info", "shutdown signal received; draining", { signal });
-    running = false;
+    shutdownController.abort();
     setTimeout(() => {
       log("info", "grace window elapsed; exiting");
       process.exit(0);
@@ -372,7 +357,26 @@ async function main() {
     process.exit(1);
   }
   installSignalHandlers();
-  await loop();
+  const stopHeartbeat = startWorkerHeartbeat(["extractor", "profileFactIntake", "lectureKg"], WORKER_ID, (error) => {
+    log("warn", "worker heartbeat write failed", { error: String(error) });
+  });
+  const stopLeaseSweep = startWorkerTimer(failExhaustedExtractorJobs, EXHAUSTED_LEASE_SWEEP_MS, (error) => {
+    log("error", "exhausted lease sweep failed", { error: String(error) });
+  });
+  const stopProfileSweep = startWorkerTimer(reconcileExpiredProfileIntakes, EXHAUSTED_LEASE_SWEEP_MS, (error) => {
+    log("error", "profile intake reconciliation failed", { errorName: errorName(error) });
+  });
+  const stopLectureSweep = startWorkerTimer(async () => {
+    const failed = await failExhaustedLectureKgJobs(RECONCILE_BATCH_SIZE);
+    if (failed > 0) log("warn", "expired lecture KG jobs marked failed", { failed });
+  }, EXHAUSTED_LEASE_SWEEP_MS, (error) => {
+    log("error", "lecture KG reconciliation failed", { errorName: errorName(error) });
+  });
+  try {
+    await loop();
+  } finally {
+    await Promise.all([stopLectureSweep(), stopProfileSweep(), stopLeaseSweep(), stopHeartbeat()]);
+  }
   process.exit(0);
 }
 

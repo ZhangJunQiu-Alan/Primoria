@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { EventType } from "@ag-ui/core";
+import { createIdleBackoff, getIdlePollIntervals } from "@primoria/contracts/idle-backoff";
 import { createAguiEventMapper } from "./agui-events.mjs";
-
-/** @param {number} ms */
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @param {unknown} content */
 function contentToText(content) {
@@ -77,13 +76,15 @@ function retryableError(error) {
     .some((token) => code.includes(token) || message.includes(token));
 }
 
-/** @param {{ store: any, graph: any, concurrency?: number, leaseMs?: number, pollMs?: number }} options */
-export function createRunWorker({ store, graph, concurrency = 2, leaseMs = 30_000, pollMs = 250 }) {
+/** @param {{ store: any, graph: any, concurrency?: number, leaseMs?: number, pollMs?: number, pollMaxMs?: number }} options */
+export function createRunWorker({ store, graph, concurrency = 2, leaseMs = 30_000, pollMs, pollMaxMs }) {
   const workerId = `agent_${process.pid}_${randomUUID()}`;
+  const pollIntervals = getIdlePollIntervals(pollMs ?? process.env.AGENT_RUN_POLL_MS, pollMaxMs ?? process.env.AGENT_RUN_POLL_MAX_MS, 250);
   const controllers = new Map();
   /** @type {Promise<void>[]} */
   const loops = [];
   let stopping = false;
+  let idleWake = new AbortController();
 
   /** @param {any} run */
   async function execute(run) {
@@ -163,12 +164,22 @@ export function createRunWorker({ store, graph, concurrency = 2, leaseMs = 30_00
   }
 
   async function loop() {
+    const backoff = createIdleBackoff(pollIntervals);
     while (!stopping) {
-      const run = await store.claimNext(workerId, leaseMs);
+      // Capture the signal before querying so a local enqueue can wake a slot
+      // even if the empty claim query was already in flight.
+      const { signal } = idleWake;
+      let run;
+      try {
+        run = await store.claimNext(workerId, leaseMs);
+      } catch (error) {
+        console.error("[agent-runtime] claim query failed", error);
+      }
       if (!run) {
-        await delay(pollMs);
+        await backoff.wait(signal);
         continue;
       }
+      backoff.reset();
       await execute(run);
     }
   }
@@ -179,13 +190,24 @@ export function createRunWorker({ store, graph, concurrency = 2, leaseMs = 30_00
       for (let index = 0; index < concurrency; index += 1) loops.push(loop());
     },
 
+    wake() {
+      if (stopping) return;
+      idleWake.abort();
+      idleWake = new AbortController();
+    },
+
     async stop(graceMs = 30_000) {
       stopping = true;
+      idleWake.abort();
       const drained = Promise.allSettled(loops);
-      const timeout = delay(graceMs).then(() => "timeout");
-      if (await Promise.race([drained, timeout]) === "timeout") {
-        for (const controller of controllers.values()) controller.abort("shutdown");
-        await Promise.race([drained, delay(5_000)]);
+      const timer = new AbortController();
+      try {
+        if (await Promise.race([drained, delay(graceMs, "timeout", { signal: timer.signal })]) === "timeout") {
+          for (const controller of controllers.values()) controller.abort("shutdown");
+          await Promise.race([drained, delay(5_000, undefined, { signal: timer.signal })]);
+        }
+      } finally {
+        timer.abort();
       }
     },
 

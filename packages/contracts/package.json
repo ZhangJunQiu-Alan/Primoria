@@ -4,6 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./idle-backoff": {
+      "types": "./src/idle-backoff.d.mts",
+      "default": "./src/idle-backoff.mjs"
+    },
+    "./readiness-cache": {
+      "types": "./src/readiness-cache.d.mts",
+      "default": "./src/readiness-cache.mjs"
+    },
     "./tutor-language": {
       "types": "./src/tutor-language.d.mts",
       "default": "./src/tutor-language.mjs"

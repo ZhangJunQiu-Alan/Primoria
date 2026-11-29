@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cacheReadinessCheck } from "@primoria/contracts/readiness-cache";
 import { checkKnowledgeGraphHealth, type KnowledgeGraphHealth } from "../knowledge-graph/health";
 import { getKnowledgeGraphPool } from "../knowledge-graph/search";
 import {
@@ -41,8 +42,7 @@ export function readinessHttpStatus(
   return health.status === "ok" && jobs.status === "ok" && agent.status === "ok" ? 200 : 503;
 }
 
-export async function readinessResponse(request?: Request) {
-  const startedAt = Date.now();
+async function checkDatabaseReadiness() {
   let health: KnowledgeGraphHealth;
   let jobs = emptyJobs();
   try {
@@ -54,7 +54,15 @@ export async function readinessResponse(request?: Request) {
     console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", message: "readiness check failed", error: String(error) }));
     health = { status: "unhealthy", database: "unavailable", kg: { schema: "unknown", embeddings: "unknown", modelVersion: null } };
   }
-  const agent = await checkAgentReadiness();
+  return { health, jobs };
+}
+
+const cachedDatabaseReadiness = cacheReadinessCheck(checkDatabaseReadiness,
+  ({ health, jobs }) => health.status === "ok" && jobs.status === "ok", 30_000);
+
+export async function readinessResponse(request?: Request) {
+  const startedAt = Date.now();
+  const [{ health, jobs }, agent] = await Promise.all([cachedDatabaseReadiness(), checkAgentReadiness()]);
   const httpStatus = readinessHttpStatus(health, jobs, agent);
   const ready = httpStatus === 200;
   const status = ready ? "ok" : "unhealthy";

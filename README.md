@@ -236,9 +236,8 @@ KG_EMBEDDING_MODEL_VERSION=minimax:embo-01:1536
 ```
 
 `GET /api/health` reports database connectivity, KG table presence, and whether
-embeddings are seeded for the current model version (`ok` / `degraded` /
-`unhealthy`). KG infrastructure failures (missing KG tables, unreachable
-database, unavailable embedding provider) surface as safe API errors and never
+embeddings are seeded for the current model version. KG infrastructure failures
+(missing KG tables, unreachable database, unavailable embedding provider) surface as safe API errors and never
 reroute learner goals into generated `gen_*` graphs. For local development
 against a database without KG tables, set:
 
@@ -580,11 +579,13 @@ pnpm agent:runs:prune [retentionDays]
 
 ### Monitoring and Alerts
 
-`GET /api/health` reports database/KG state plus job-queue backlog (queued/running/failed counts and the age of the oldest queued job per queue). A dead worker surfaces as a stalled queue: once a job waits longer than `PRIMORIA_HEALTH_QUEUE_STALL_SECONDS` (default 600), the overall status flips from `ok` to `degraded`.
+`GET /api/health` and `/api/health/ready` report database/KG state, job-queue backlog, and worker heartbeat ages. A healthy DB and queue snapshot is cached in-process for 30 seconds. Unhealthy snapshots are cached for 5 seconds. A job waiting longer than `PRIMORIA_HEALTH_QUEUE_STALL_SECONDS` (default 600) or a worker heartbeat older than `PRIMORIA_HEALTH_WORKER_STALE_SECONDS` (default 30) makes the probe return 503. Each worker process writes one batched DB heartbeat about every 10 seconds and refreshes its readiness file after a successful write. Docker considers the file stale after 30 seconds.
 
-The internal Agent service exposes `/health/live` and `/health/ready`; Docker
-Compose gates Web startup on Agent readiness. Port 2024 is not an external
-monitoring endpoint and must remain private to the Compose network.
+The internal Agent service exposes `/health/live` and `/health/ready`. Agent readiness caches a successful DB probe for 60 seconds and an unsuccessful probe for 5 seconds. Docker Compose gates Web startup on Agent readiness. Port 2024 must remain private to the Compose network.
+
+Idle claim loops double their delay with jitter and reset after any successful claim. `WORKER_IDLE_POLL_MS` and `WORKER_IDLE_POLL_MAX_MS` default to 2500 and 30000. `AGENT_RUN_POLL_MS` and `AGENT_RUN_POLL_MAX_MS` default to 250 and 30000. Settings take positive integer milliseconds and the maximum is raised to the base if necessary. A Web job arriving during a capped sleep can wait up to the configured maximum for the next idle slot. Local HTTP enqueues wake the Agent immediately. Exhausted-lease sweeps run at startup and then every 60 seconds independently of claims.
+
+The App and Agent run-store postgres.js pools recycle connections on a randomized 2–4 hour lifetime by default. Explicit `max_lifetime` URL or `PGMAX_LIFETIME` settings take precedence.
 
 Point an uptime probe (Tencent Cloud 云监控 site monitoring, or any external uptime service) at `https://<domain>/api/health` every minute and alert when the response body stops containing `"status":"ok"` — that single check catches DB outages, missing schema, and dead workers.
 

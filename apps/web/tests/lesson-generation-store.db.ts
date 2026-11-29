@@ -36,6 +36,26 @@ async function main() {
   try {
     await resetTestDb(sql);
 
+    {
+      const { ownerId, courseId, lessonId } = await freshLesson();
+      await store.enqueueLessonGenerationJob({ ownerId, courseId, lessonId });
+      const first = await store.claimNextLessonGenerationJob({ workerId: "sweep-first", expireExhausted: false });
+      ok(first?.job.lessonId === lessonId, "worker claims a queued lesson without sweeping");
+      await sql`update lesson_generation_jobs set lease_expires_at = now() - interval '1 second' where id=${first!.job.id}`;
+      const second = await store.claimNextLessonGenerationJob({ workerId: "sweep-second", expireExhausted: false });
+      ok(second?.job.id === first!.job.id, "worker reclaims an expired lease with attempts remaining without sweeping");
+      await sql`update lesson_generation_jobs set attempts = max_attempts, lease_expires_at = now() - interval '1 second' where id=${second!.job.id}`;
+      const remaining = await store.claimNextLessonGenerationJob({ workerId: "sweep-third", expireExhausted: false });
+      ok(!remaining, "worker skips an expired lease with no attempts remaining");
+      const [before] = await sql`select status from lesson_generation_jobs where id=${first!.job.id}`;
+      ok(before.status === "running", "exhausted lease stays running until the separate sweep");
+      await store.failExhaustedLessonGenerationJobs();
+      const [job] = await sql`select status, error_category from lesson_generation_jobs where id=${first!.job.id}`;
+      const [lesson] = await sql`select status from lessons where id=${lessonId}`;
+      ok(job.status === "failed" && job.error_category === "lease_lost", "sweep fails the exhausted lease");
+      ok(lesson.status === "planned", "sweep restores the lesson to planned");
+    }
+
     // ── §17.1 enqueue + ownership ────────────────────────────────────────────
     {
       const { ownerId, courseId, lessonId } = await freshLesson();

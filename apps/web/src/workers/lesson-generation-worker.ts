@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
+import { createIdleBackoff } from "@primoria/contracts/idle-backoff";
 import { loadLocalEnv } from "../../scripts/load-local-env";
 
 loadLocalEnv();
@@ -10,13 +11,14 @@ import { recordLearningEvent } from "../lib/learning-events/store";
 import {
   claimNextLessonGenerationJob,
   failLessonGenerationJob,
+  failExhaustedLessonGenerationJobs,
   renewLessonGenerationLease,
   HEARTBEAT_INTERVAL_MS,
-  WORKER_IDLE_POLL_MS,
   type LessonGenerationClaim,
 } from "../lib/courses/lesson-generation-jobs";
 import { processLessonGenerationJob, type ProcessLessonJobOutcome } from "../lib/courses/lesson-generation-processor";
-import { recordWorkerHeartbeat } from "../lib/courses/worker-health";
+import { startWorkerHeartbeat } from "../lib/courses/worker-health";
+import { EXHAUSTED_LEASE_SWEEP_MS, getWorkerIdlePollIntervals, startWorkerTimer } from "../lib/courses/worker-polling";
 
 // Long-running recoverable Lesson Worker (engineering doc §8). Owned by the web
 // package; uses platform/server model configuration only (no BYOK). Run with:
@@ -36,7 +38,8 @@ const WORKER_CONCURRENCY =
     ? rawWorkerConcurrency
     : 4;
 
-let running = true;
+const shutdownController = new AbortController();
+const pollIntervals = getWorkerIdlePollIntervals();
 
 function log(level: "info" | "warn" | "error", message: string, fields: Record<string, unknown> = {}) {
   const line = { ts: new Date().toISOString(), workerId: WORKER_ID, message, ...fields };
@@ -44,10 +47,6 @@ function log(level: "info" | "warn" | "error", message: string, fields: Record<s
   if (level === "error") console.error(text);
   else if (level === "warn") console.warn(text);
   else console.log(text);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Non-overlapping recursive heartbeat (doc §7.2). Renews every 60s; on a failed
@@ -144,22 +143,21 @@ async function processClaim(claim: LessonGenerationClaim) {
 }
 
 async function loop(slot: number) {
-  while (running) {
+  const backoff = createIdleBackoff(pollIntervals);
+  while (!shutdownController.signal.aborted) {
     let claim: LessonGenerationClaim | undefined;
     try {
-      claim = await claimNextLessonGenerationJob({ workerId: WORKER_ID });
-      await recordWorkerHeartbeat("lessonGeneration", WORKER_ID).catch((error) => {
-        log("warn", "worker heartbeat write failed", { slot, error: String(error) });
-      });
+      claim = await claimNextLessonGenerationJob({ workerId: WORKER_ID, expireExhausted: false });
     } catch (error) {
       log("error", "claim query failed", { slot, error: String(error) });
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
     if (!claim) {
-      await sleep(WORKER_IDLE_POLL_MS);
+      await backoff.wait(shutdownController.signal);
       continue;
     }
+    backoff.reset();
     await processClaim(claim);
   }
   log("info", "claim loop stopped", { slot });
@@ -167,9 +165,9 @@ async function loop(slot: number) {
 
 function installSignalHandlers() {
   const shutdown = (signal: string) => {
-    if (!running) return;
+    if (shutdownController.signal.aborted) return;
     log("info", "shutdown signal received; draining", { signal });
-    running = false;
+    shutdownController.abort();
     // Stop claiming; allow a short grace window for an in-flight job, then exit.
     // We never release in-flight leases on forced shutdown — expiry recovers them.
     setTimeout(() => {
@@ -188,10 +186,20 @@ async function main() {
   }
   installSignalHandlers();
   log("info", "lesson generation worker started", {
-    idlePollMs: WORKER_IDLE_POLL_MS,
+    idlePollMs: pollIntervals.baseMs, idlePollMaxMs: pollIntervals.maxMs,
     concurrency: WORKER_CONCURRENCY,
   });
-  await Promise.all(Array.from({ length: WORKER_CONCURRENCY }, (_, slot) => loop(slot)));
+  const stopHeartbeat = startWorkerHeartbeat(["lessonGeneration"], WORKER_ID, (error) => {
+    log("warn", "worker heartbeat write failed", { error: String(error) });
+  });
+  const stopLeaseSweep = startWorkerTimer(failExhaustedLessonGenerationJobs, EXHAUSTED_LEASE_SWEEP_MS, (error) => {
+    log("error", "exhausted lease sweep failed", { error: String(error) });
+  });
+  try {
+    await Promise.all(Array.from({ length: WORKER_CONCURRENCY }, (_, slot) => loop(slot)));
+  } finally {
+    await Promise.all([stopLeaseSweep(), stopHeartbeat()]);
+  }
   log("info", "lesson generation worker stopped");
   process.exit(0);
 }

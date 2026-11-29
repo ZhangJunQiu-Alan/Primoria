@@ -56,6 +56,9 @@ export function getDb() {
     max: getDatabasePoolMax(url),
     connect_timeout: getDatabaseConnectTimeout(),
     prepare: false,
+    ...(!process.env.PGMAX_LIFETIME && !/[?&]max_lifetime=/.test(url)
+      ? { max_lifetime: 7_200 + Math.floor(Math.random() * 7_200) }
+      : {}),
     ...(ssl !== undefined ? { ssl } : {}),
   });
   const db = drizzle(client, { schema });

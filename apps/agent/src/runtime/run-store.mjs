@@ -20,7 +20,14 @@ function ownerIdFromInput(input) {
 /** @param {string | undefined} [databaseUrl] */
 export function createRunStore(databaseUrl = process.env.DATABASE_URL) {
   if (!databaseUrl) throw new Error("DATABASE_URL is required for Agent runtime persistence");
-  const sql = postgres(databaseUrl, { max: getAgentDatabasePoolMax(databaseUrl), prepare: false, onnotice: () => {} });
+  const sql = postgres(databaseUrl, {
+    max: getAgentDatabasePoolMax(databaseUrl),
+    prepare: false,
+    onnotice: () => {},
+    ...(!process.env.PGMAX_LIFETIME && !/[?&]max_lifetime=/.test(databaseUrl)
+      ? { max_lifetime: 7_200 + Math.floor(Math.random() * 7_200) }
+      : {}),
+  });
 
   return {
     async close() {

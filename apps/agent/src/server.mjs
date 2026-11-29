@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createAgentCheckpointer } from "./runtime/checkpointer.mjs";
 import { RunAgentInputSchema } from "@ag-ui/core";
 import { exceedsAgentInputArrayLimit } from "@primoria/contracts/agent-input-limits";
+import { cacheReadinessCheck } from "@primoria/contracts/readiness-cache";
 import { createPrimoriaGraph } from "./graph.mjs";
 import { createRunStore } from "./runtime/run-store.mjs";
 import { createRunWorker } from "./runtime/runner.mjs";
@@ -49,9 +50,11 @@ function runIdFromStatusPath(pathname) {
  * @param {any} store
  * @param {any} input
  * @param {string} ownerId
+ * @param {() => void} wakeWorker
  */
-async function streamRun(req, res, store, input, ownerId) {
-  await store.ensureRun(input, ownerId);
+async function streamRun(req, res, store, input, ownerId, wakeWorker) {
+  const run = await store.ensureRun(input, ownerId);
+  if (run.status === "queued") wakeWorker();
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
@@ -86,7 +89,17 @@ export async function startAgentServer() {
   if (!DATABASE_URL) throw new Error("DATABASE_URL is required for the Agent runtime");
   getAgentInternalToken();
   const store = createRunStore(DATABASE_URL);
-  await store.ping();
+  const checkDatabase = cacheReadinessCheck(async () => {
+    try {
+      await store.ping();
+      return { ok: true };
+    } catch (error) {
+      console.error("[agent-runtime] database readiness check failed", error);
+      return { ok: false, error };
+    }
+  }, ({ ok }) => ok, 60_000);
+  const database = await checkDatabase();
+  if (!database.ok) throw database.error;
   const checkpointer = createAgentCheckpointer(DATABASE_URL);
   const graph = createPrimoriaGraph({ checkpointer });
   const worker = createRunWorker({
@@ -118,7 +131,7 @@ export async function startAgentServer() {
       if (req.method === "GET" && url.pathname === "/health/live") return json(res, 200, { status: "ok" });
       if (req.method === "GET" && url.pathname === "/health/ready") {
         if (!ready) return json(res, 503, { status: "stopping" });
-        await store.ping();
+        if (!(await checkDatabase()).ok) return json(res, 503, { status: "unavailable" });
         return json(res, 200, { status: "ok", activeRuns: worker.activeCount() });
       }
 
@@ -144,7 +157,7 @@ export async function startAgentServer() {
         const parsed = RunAgentInputSchema.safeParse(input);
         if (!parsed.success) return json(res, 400, { error: "invalid_agent_input" });
         if (!inputMatchesOwner(parsed.data, ownerId)) return json(res, 403, { error: "owner_mismatch" });
-        await streamRun(req, res, store, parsed.data, ownerId);
+        await streamRun(req, res, store, parsed.data, ownerId, worker.wake);
         return;
       }
       json(res, 404, { error: "not_found" });

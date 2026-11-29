@@ -60,6 +60,8 @@ ANTHROPIC_MODEL=your-model
 
 `DATABASE_URL` is required. Agent-owned runtime tables and checkpoints use the isolated `agent_runtime` schema; bounded course-card reads still use App tables. Course creation remains Web-owned.
 
+`AGENT_RUN_POLL_MS` (250) and `AGENT_RUN_POLL_MAX_MS` (30000) set the base and maximum idle claim intervals in milliseconds. Empty claims double the delay with jitter and a successful claim resets it. An HTTP request that queues a run wakes the local worker immediately.
+
 Provider credentials are server-owned; there is no client BYOK path. The
 Agent uses `AI_MODEL_TUTOR` when set, otherwise its configured provider default
 (`OPENAI_MODEL` or `ANTHROPIC_MODEL`). For DeepSeek, use
