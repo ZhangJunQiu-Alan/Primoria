@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   fast-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +66,7 @@ jobs:
         run: pnpm eval:tutor:validate && pnpm eval:tutor:zh:check
 
   bundle-budget:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       DATABASE_URL: postgresql://primoria:primoria@127.0.0.1:5432/primoria
@@ -91,7 +91,7 @@ jobs:
         run: pnpm --filter @primoria/web bundle:check
 
   database-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
@@ -140,7 +140,7 @@ jobs:
         run: pnpm --filter @primoria/agent test:runtime:db
 
   browser-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:
@@ -164,6 +164,8 @@ jobs:
       CI_TUTOR_RUNTIME_SMOKE: "1"
       CI_SHARE_SMOKE: "1"
       PRIMORIA_DISABLE_OUTLINE_ENRICHMENT: "1"
+      # Production Web refuses agent calls without it; nightly sets a random one too.
+      PRIMORIA_AGENT_INTERNAL_SECRET: ci-browser-integration-${{ github.run_id }}
       REGRESSION_WEB_MODE: production
     steps:
       - uses: actions/checkout@v4
@@ -233,7 +235,7 @@ jobs:
     name: Regression gate
     if: always()
     needs: [fast-checks, bundle-budget, database-integration, browser-integration]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every regression layer

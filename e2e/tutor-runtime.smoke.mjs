@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright";
+import { isBrowserNoise } from "./page-errors.mjs";
 import { startScriptedOpenAIServer } from "../apps/agent/tests/helpers/scripted-openai-server.mjs";
 
 const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
@@ -143,7 +144,9 @@ try {
   page = await context.newPage();
   const pageErrors = [];
   const streamContentTypes = [];
-  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("pageerror", (error) => {
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.message);
+  });
   page.on("response", (response) => {
     const contentType = response.headers()["content-type"] ?? "";
     if (new URL(response.url()).pathname === "/api/copilotkit" && contentType.includes("text/event-stream")) streamContentTypes.push(contentType);

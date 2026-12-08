@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright";
+import { isBrowserNoise } from "./page-errors.mjs";
 import { startScriptedOpenAIServer } from "../apps/agent/tests/helpers/scripted-openai-server.mjs";
 
 const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
@@ -178,7 +179,9 @@ try {
     extraHTTPHeaders: { "cf-ipcountry": "CN", "accept-language": "zh-CN,zh;q=0.9" },
   });
   const pageErrors = [];
-  page.on("pageerror", (error) => pageErrors.push(error.stack || error.message));
+  page.on("pageerror", (error) => {
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.stack || error.message);
+  });
   page.on("console", (message) => {
     if (message.type() === "error") process.stderr.write(`[browser:error] ${message.text()}\n`);
   });

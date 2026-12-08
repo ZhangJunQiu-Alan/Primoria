@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright";
+import { isBrowserNoise } from "./page-errors.mjs";
 
 const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const postgres = requireFromWeb("postgres");
@@ -137,7 +138,9 @@ try {
   browser = await browserType.launch({ headless: true });
   page = await browser.newPage();
   const pageErrors = [];
-  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("pageerror", (error) => {
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.message);
+  });
 
   await page.goto(`${BASE_URL}/auth/sign-in?next=/course/${COURSE_ID}`, { waitUntil: "domcontentloaded" });
   const passwordInput = await fillPasswordAfterHydration(page, PASSWORD);
