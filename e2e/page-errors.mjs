@@ -6,6 +6,8 @@ const WEBKIT_CANCELLED_FETCH =
 
 export function isBrowserNoise(browserName, error) {
   if (browserName !== "webkit") return false;
-  // WebKit may put the text in `stack` rather than `message`.
-  return [error?.message, error?.stack].some((text) => typeof text === "string" && WEBKIT_CANCELLED_FETCH.test(text.trim()));
+  // Playwright splits WebKit's text at the first ":" (the one in "http:"), so the
+  // full text survives only as the first line of `stack`.
+  const firstStackLine = typeof error?.stack === "string" ? error.stack.split("\n")[0].trim() : "";
+  return WEBKIT_CANCELLED_FETCH.test(firstStackLine);
 }

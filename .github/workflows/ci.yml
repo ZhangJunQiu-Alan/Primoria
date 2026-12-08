@@ -164,6 +164,8 @@ jobs:
       CI_TUTOR_RUNTIME_SMOKE: "1"
       CI_SHARE_SMOKE: "1"
       PRIMORIA_DISABLE_OUTLINE_ENRICHMENT: "1"
+      # Production Web refuses agent calls without it; nightly sets a random one too.
+      PRIMORIA_AGENT_INTERNAL_SECRET: ci-browser-integration-${{ github.run_id }}
       REGRESSION_WEB_MODE: production
     steps:
       - uses: actions/checkout@v4
