@@ -1,0 +1,93 @@
+diff --git a/src/v3/types.ts b/src/v3/types.ts
+index 17bef73..83db5ef 100644
+--- a/src/v3/types.ts
++++ b/src/v3/types.ts
+@@ -2266,4 +2266,5 @@ export class ZodArray<T extends ZodTypeAny, Cardinality extends ArrayCardinality
+           message: def.exactLength.message,
+         });
++        if (tooBig) return INVALID;
+         status.dirty();
+       }
+@@ -2294,5 +2295,5 @@ export class ZodArray<T extends ZodTypeAny, Cardinality extends ArrayCardinality
+           message: def.maxLength.message,
+         });
+-        status.dirty();
++        return INVALID;
+       }
+     }
+@@ -3432,5 +3433,5 @@ export class ZodTuple<
+         type: "array",
+       });
+-      status.dirty();
++      return INVALID;
+     }
+ 
+@@ -3728,5 +3729,5 @@ export class ZodSet<Value extends ZodTypeAny = ZodTypeAny> extends ZodType<
+           message: def.maxSize.message,
+         });
+-        status.dirty();
++        return INVALID;
+       }
+     }
+diff --git a/v3/types.cjs b/v3/types.cjs
+index 7c3fa90..03e4ac4 100644
+--- a/v3/types.cjs
++++ b/v3/types.cjs
+@@ -1793,4 +1793,5 @@ class ZodArray extends ZodType {
+                     message: def.exactLength.message,
+                 });
++                if (tooBig) return parseUtil_js_1.INVALID;
+                 status.dirty();
+             }
+@@ -1819,5 +1820,5 @@ class ZodArray extends ZodType {
+                     message: def.maxLength.message,
+                 });
+-                status.dirty();
++                return parseUtil_js_1.INVALID;
+             }
+         }
+@@ -2651,5 +2652,5 @@ class ZodTuple extends ZodType {
+                 type: "array",
+             });
+-            status.dirty();
++            return parseUtil_js_1.INVALID;
+         }
+         const items = [...ctx.data]
+@@ -2850,5 +2851,5 @@ class ZodSet extends ZodType {
+                     message: def.maxSize.message,
+                 });
+-                status.dirty();
++                return parseUtil_js_1.INVALID;
+             }
+         }
+diff --git a/v3/types.js b/v3/types.js
+index ea2be4d..e973c0a 100644
+--- a/v3/types.js
++++ b/v3/types.js
+@@ -1772,4 +1772,5 @@ export class ZodArray extends ZodType {
+                     message: def.exactLength.message,
+                 });
++                if (tooBig) return INVALID;
+                 status.dirty();
+             }
+@@ -1798,5 +1799,5 @@ export class ZodArray extends ZodType {
+                     message: def.maxLength.message,
+                 });
+-                status.dirty();
++                return INVALID;
+             }
+         }
+@@ -2625,5 +2626,5 @@ export class ZodTuple extends ZodType {
+                 type: "array",
+             });
+-            status.dirty();
++            return INVALID;
+         }
+         const items = [...ctx.data]
+@@ -2821,5 +2822,5 @@ export class ZodSet extends ZodType {
+                     message: def.maxSize.message,
+                 });
+-                status.dirty();
++                return INVALID;
+             }
+         }

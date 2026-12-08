@@ -1,0 +1,240 @@
+diff --git a/src/v0_8/schema/common-types.d.ts b/src/v0_8/schema/common-types.d.ts
+index a93f5dd..26b2a96 100644
+--- a/src/v0_8/schema/common-types.d.ts
++++ b/src/v0_8/schema/common-types.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ export declare const StringValueSchema: z.ZodEffects<z.ZodObject<{
+     path: z.ZodOptional<z.ZodString>;
+diff --git a/src/v0_8/schema/common-types.js b/src/v0_8/schema/common-types.js
+index a155b3c..8f7eeff 100644
+--- a/src/v0_8/schema/common-types.js
++++ b/src/v0_8/schema/common-types.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Base primitives
+diff --git a/src/v0_8/schema/server-to-client.d.ts b/src/v0_8/schema/server-to-client.d.ts
+index 16b1f43..d2f4925 100644
+--- a/src/v0_8/schema/server-to-client.d.ts
++++ b/src/v0_8/schema/server-to-client.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ export declare const ValueMapSchema: z.ZodEffects<z.ZodType<any, z.ZodTypeDef, any>, any, any>;
+ export declare const AnyComponentSchema: z.ZodObject<{
+diff --git a/src/v0_8/schema/server-to-client.js b/src/v0_8/schema/server-to-client.js
+index 34443e0..ccbb4f9 100644
+--- a/src/v0_8/schema/server-to-client.js
++++ b/src/v0_8/schema/server-to-client.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { AudioPlayerSchema, ButtonSchema, CardSchema, CheckboxSchema, ColumnSchema, DateTimeInputSchema, DividerSchema, IconSchema, ImageSchema, ListSchema, ModalSchema, MultipleChoiceSchema, RowSchema, SliderSchema, TabsSchema, TextFieldSchema, TextSchema, VideoSchema, DataValueSchema, } from './common-types.js';
+ const _validateValueProperty = (val, ctx) => {
+diff --git a/src/v0_8/types/components.d.ts b/src/v0_8/types/components.d.ts
+index dc74449..9aa8b94 100644
+--- a/src/v0_8/types/components.d.ts
++++ b/src/v0_8/types/components.d.ts
+@@ -1,3 +1,3 @@
+-import type { z } from 'zod';
++import type { z } from 'zod/v3';
+ import type { ActionSchema, AudioPlayerSchema, ButtonSchema, CardSchema, CheckboxSchema, ColumnSchema, DateTimeInputSchema, DividerSchema, IconSchema, ImageSchema, ListSchema, ModalSchema, MultipleChoiceSchema, RowSchema, SliderSchema, TabsSchema, TextFieldSchema, TextSchema, VideoSchema } from '../schema/common-types.js';
+ export declare interface Action extends z.infer<typeof ActionSchema> {
+diff --git a/src/v0_8/types/primitives.d.ts b/src/v0_8/types/primitives.d.ts
+index 63d88cb..a189cd8 100644
+--- a/src/v0_8/types/primitives.d.ts
++++ b/src/v0_8/types/primitives.d.ts
+@@ -1,3 +1,3 @@
+-import type { z } from 'zod';
++import type { z } from 'zod/v3';
+ import type { StringValueSchema, NumberValueSchema, BooleanValueSchema } from '../schema/common-types.js';
+ export declare interface StringValue extends z.infer<typeof StringValueSchema> {
+diff --git a/src/v0_8/types/types.d.ts b/src/v0_8/types/types.d.ts
+index 862334c..1bccaec 100644
+--- a/src/v0_8/types/types.d.ts
++++ b/src/v0_8/types/types.d.ts
+@@ -2,5 +2,5 @@ export { type ClientToServerMessage as A2UIClientEventMessage, type ClientCapabi
+ export { type Action } from './components.js';
+ import { AudioPlayer, Button, Card, Checkbox, Column, DateTimeInput, Divider, Icon, Image, List, Modal, MultipleChoice, Row, Slider, Tabs, Text, TextField, Video } from './components';
+-import type { z } from 'zod';
++import type { z } from 'zod/v3';
+ import type { A2uiMessageSchema, BeginRenderingMessageSchema, ComponentInstanceSchema, ComponentPropertiesSchema, DataModelUpdateMessageSchema, DeleteSurfaceMessageSchema, SurfaceUpdateMessageSchema, ValueMapSchema } from '../schema/server-to-client.js';
+ import type { ComponentArrayReferenceSchema, ComponentArrayTemplateSchema } from '../schema/common-types.js';
+diff --git a/src/v0_9/basic_catalog/components/basic_components.d.ts b/src/v0_9/basic_catalog/components/basic_components.d.ts
+index f1a6a63..5e904fe 100644
+--- a/src/v0_9/basic_catalog/components/basic_components.d.ts
++++ b/src/v0_9/basic_catalog/components/basic_components.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ComponentApi } from '../../catalog/types.js';
+ export declare const TextApi: {
+diff --git a/src/v0_9/basic_catalog/components/basic_components.js b/src/v0_9/basic_catalog/components/basic_components.js
+index aad1ea8..fcf2490 100644
+--- a/src/v0_9/basic_catalog/components/basic_components.js
++++ b/src/v0_9/basic_catalog/components/basic_components.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { DynamicStringSchema, DynamicNumberSchema, DynamicBooleanSchema, DynamicStringListSchema, childList, componentId, ActionSchema, AccessibilityAttributesSchema, CheckableSchema, } from '../../schema/common-types.js';
+ const CommonProps = {
+diff --git a/src/v0_9/basic_catalog/functions/basic_functions_api.d.ts b/src/v0_9/basic_catalog/functions/basic_functions_api.d.ts
+index 6b591ea..86d13db 100644
+--- a/src/v0_9/basic_catalog/functions/basic_functions_api.d.ts
++++ b/src/v0_9/basic_catalog/functions/basic_functions_api.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Adds two numbers.
+diff --git a/src/v0_9/basic_catalog/functions/basic_functions_api.js b/src/v0_9/basic_catalog/functions/basic_functions_api.js
+index 4a23ab7..868bfda 100644
+--- a/src/v0_9/basic_catalog/functions/basic_functions_api.js
++++ b/src/v0_9/basic_catalog/functions/basic_functions_api.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ // Arithmetic
+ /**
+diff --git a/src/v0_9/catalog/schema_loader.js b/src/v0_9/catalog/schema_loader.js
+index d736dfb..d55e834 100644
+--- a/src/v0_9/catalog/schema_loader.js
++++ b/src/v0_9/catalog/schema_loader.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { DynamicStringSchema, DynamicNumberSchema, DynamicBooleanSchema, DynamicStringListSchema, DynamicValueSchema, ComponentIdSchema, ChildListSchema, ActionSchema, CheckRuleSchema, CheckableSchema, AccessibilityAttributesSchema, } from '../schema/common-types.js';
+ import { Catalog } from './types.js';
+diff --git a/src/v0_9/catalog/types.d.ts b/src/v0_9/catalog/types.d.ts
+index 9260323..09d6fd0 100644
+--- a/src/v0_9/catalog/types.d.ts
++++ b/src/v0_9/catalog/types.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { DataContext } from '../rendering/data-context.js';
+ import { Signal } from '../reactivity/signals.js';
+diff --git a/src/v0_9/catalog/types.js b/src/v0_9/catalog/types.js
+index 18a2c67..ce46db5 100644
+--- a/src/v0_9/catalog/types.js
++++ b/src/v0_9/catalog/types.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { A2uiExpressionError } from '../errors.js';
+ import { loadCatalogFromSchema } from './schema_loader.js';
+diff --git a/src/v0_9/nodes/ref-fields.d.ts b/src/v0_9/nodes/ref-fields.d.ts
+index 0115a9b..2acb392 100644
+--- a/src/v0_9/nodes/ref-fields.d.ts
++++ b/src/v0_9/nodes/ref-fields.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /** How one property of a component's schema references child components. */
+ export type RefKind = {
+diff --git a/src/v0_9/processing/message-processor.d.ts b/src/v0_9/processing/message-processor.d.ts
+index 8eef31c..6028e65 100644
+--- a/src/v0_9/processing/message-processor.d.ts
++++ b/src/v0_9/processing/message-processor.d.ts
+@@ -3,5 +3,5 @@ import { Catalog, ComponentApi } from '../catalog/types.js';
+ import { SurfaceGroupModel } from '../state/surface-group-model.js';
+ import { Subscription } from '../common/events.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { A2uiMessage, A2uiMessageListWrapper } from '../schema/server-to-client.js';
+ import { A2uiClientCapabilities } from '../schema/client-capabilities.js';
+diff --git a/src/v0_9/rendering/data-context.js b/src/v0_9/rendering/data-context.js
+index e5b6d99..1cd84a5 100644
+--- a/src/v0_9/rendering/data-context.js
++++ b/src/v0_9/rendering/data-context.js
+@@ -16,5 +16,5 @@
+  */
+ import { signal, computed, effect, isSignal, getValue, setValue, peekValue, } from '../reactivity/signals.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { A2uiExpressionError } from '../errors.js';
+ /**
+diff --git a/src/v0_9/rendering/generic-binder.d.ts b/src/v0_9/rendering/generic-binder.d.ts
+index ef4a15e..2ec409d 100644
+--- a/src/v0_9/rendering/generic-binder.d.ts
++++ b/src/v0_9/rendering/generic-binder.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ComponentContext } from './component-context.js';
+ import { Action, ChildList, DataBinding, FunctionCall } from '../schema/common-types.js';
+diff --git a/src/v0_9/schema/client-to-server.d.ts b/src/v0_9/schema/client-to-server.d.ts
+index a07b359..958107a 100644
+--- a/src/v0_9/schema/client-to-server.d.ts
++++ b/src/v0_9/schema/client-to-server.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Reports a user-initiated action from a component.
+diff --git a/src/v0_9/schema/client-to-server.js b/src/v0_9/schema/client-to-server.js
+index 80b067a..fa0624b 100644
+--- a/src/v0_9/schema/client-to-server.js
++++ b/src/v0_9/schema/client-to-server.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Reports a user-initiated action from a component.
+diff --git a/src/v0_9/schema/common-types.d.ts b/src/v0_9/schema/common-types.d.ts
+index e8fa978..15cd96a 100644
+--- a/src/v0_9/schema/common-types.d.ts
++++ b/src/v0_9/schema/common-types.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ export declare const DataBindingSchema: z.ZodObject<{
+     path: z.ZodString;
+diff --git a/src/v0_9/schema/common-types.js b/src/v0_9/schema/common-types.js
+index cff24c1..198adfe 100644
+--- a/src/v0_9/schema/common-types.js
++++ b/src/v0_9/schema/common-types.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ export const DataBindingSchema = z
+     .object({
+diff --git a/src/v0_9/schema/server-to-client.d.ts b/src/v0_9/schema/server-to-client.d.ts
+index 66abc2b..5173671 100644
+--- a/src/v0_9/schema/server-to-client.d.ts
++++ b/src/v0_9/schema/server-to-client.d.ts
+@@ -1,3 +1,3 @@
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Supported protocol versions for this schema.
+diff --git a/src/v0_9/schema/server-to-client.js b/src/v0_9/schema/server-to-client.js
+index 12cda63..8693666 100644
+--- a/src/v0_9/schema/server-to-client.js
++++ b/src/v0_9/schema/server-to-client.js
+@@ -14,5 +14,5 @@
+  * limitations under the License.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { AnyComponentSchema } from './common-types.js';
+ export const CreateSurfaceMessageSchema = z

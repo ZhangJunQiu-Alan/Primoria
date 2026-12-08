@@ -12,4 +12,9 @@ allowBuilds:
   unrs-resolver: true
 
 patchedDependencies:
+  '@a2ui/web_core@0.10.7': patches/@a2ui__web_core@0.10.7.patch
+  '@ag-ui/core@0.0.52': patches/@ag-ui__core@0.0.52.patch
+  '@copilotkit/a2ui-renderer@1.55.2-next.1': patches/@copilotkit__a2ui-renderer@1.55.2-next.1.patch
+  mem0ai@3.0.8: patches/mem0ai@3.0.8.patch
   streamdown@1.6.11: patches/streamdown@1.6.11.patch
+  zod@4.6.6: patches/zod@4.6.6.patch

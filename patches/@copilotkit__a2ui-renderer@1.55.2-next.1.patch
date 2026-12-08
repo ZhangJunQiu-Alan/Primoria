@@ -1,0 +1,254 @@
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.cjs
+index b066ed3..170a077 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.cjs
+@@ -5,5 +5,5 @@ react = require_runtime.__toESM(react);
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+ let react_jsx_runtime = require("react/jsx-runtime");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Button.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.cts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.cts
+index 4b89367..2311e6a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.cts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.cts
+@@ -1,2 +1,2 @@
+ import "../../../index.cjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.mts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.mts
+index 65b6ccc..8787446 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.mts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.d.mts
+@@ -1,2 +1,2 @@
+ import "../../../index.mjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.mjs
+index 51c2f4c..0c2f5f0 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Button.mjs
+@@ -3,5 +3,5 @@ import React from "react";
+ import { CommonSchemas } from "@a2ui/web_core/v0_9";
+ import { jsx } from "react/jsx-runtime";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Button.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.cjs
+index 1c03e6a..d2c9571 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.cjs
+@@ -4,5 +4,5 @@ const require_ChildList = require('./ChildList.cjs');
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+ let react_jsx_runtime = require("react/jsx-runtime");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Column.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.cts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.cts
+index 4b89367..2311e6a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.cts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.cts
+@@ -1,2 +1,2 @@
+ import "../../../index.cjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.mts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.mts
+index 65b6ccc..8787446 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.mts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.d.mts
+@@ -1,2 +1,2 @@
+ import "../../../index.mjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.mjs
+index 5932457..9f64e4a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Column.mjs
+@@ -3,5 +3,5 @@ import { ChildList } from "./ChildList.mjs";
+ import { CommonSchemas } from "@a2ui/web_core/v0_9";
+ import { jsx } from "react/jsx-runtime";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Column.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.cjs
+index 8e2f290..39bc939 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.cjs
+@@ -4,5 +4,5 @@ const require_ChildList = require('./ChildList.cjs');
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+ let react_jsx_runtime = require("react/jsx-runtime");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Row.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.cts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.cts
+index 4b89367..2311e6a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.cts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.cts
+@@ -1,2 +1,2 @@
+ import "../../../index.cjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.mts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.mts
+index 65b6ccc..8787446 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.mts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.d.mts
+@@ -1,2 +1,2 @@
+ import "../../../index.mjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.mjs
+index d3ebe17..814dd80 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Row.mjs
+@@ -3,5 +3,5 @@ import { ChildList } from "./ChildList.mjs";
+ import { CommonSchemas } from "@a2ui/web_core/v0_9";
+ import { jsx } from "react/jsx-runtime";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Row.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.cjs
+index 0e8b80f..3abf307 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.cjs
+@@ -3,5 +3,5 @@ const require_adapter = require('../../../adapter.cjs');
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+ let react_jsx_runtime = require("react/jsx-runtime");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Text.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.cts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.cts
+index 4b89367..2311e6a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.cts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.cts
+@@ -1,2 +1,2 @@
+ import "../../../index.cjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.mts b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.mts
+index 65b6ccc..8787446 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.mts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.d.mts
+@@ -1,2 +1,2 @@
+ import "../../../index.mjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.mjs
+index 52a1c88..a32f80f 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/Text.mjs
+@@ -2,5 +2,5 @@ import { createReactComponent } from "../../../adapter.mjs";
+ import { CommonSchemas } from "@a2ui/web_core/v0_9";
+ import { jsx } from "react/jsx-runtime";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/Text.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.cjs
+index f7b97e2..41f5a07 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.cjs
+@@ -5,5 +5,5 @@ react = require_runtime.__toESM(react);
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+ let react_jsx_runtime = require("react/jsx-runtime");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/TextField.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.cts b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.cts
+index 4b89367..2311e6a 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.cts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.cts
+@@ -1,2 +1,2 @@
+ import "../../../index.cjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.mts b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.mts
+index 65b6ccc..8787446 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.mts
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.d.mts
+@@ -1,2 +1,2 @@
+ import "../../../index.mjs";
+-import { z } from "zod";
+\ No newline at end of file
++import { z } from "zod/v3";
+\ No newline at end of file
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.mjs
+index 3f2e69f..01b807d 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/components/TextField.mjs
+@@ -3,5 +3,5 @@ import React from "react";
+ import { CommonSchemas } from "@a2ui/web_core/v0_9";
+ import { jsx, jsxs } from "react/jsx-runtime";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/components/TextField.tsx
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/index.cjs b/dist/react-renderer/a2ui-react/catalog/minimal/index.cjs
+index 4fd8b37..1f6c6e5 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/index.cjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/index.cjs
+@@ -6,5 +6,5 @@ const require_Column = require('./components/Column.cjs');
+ const require_TextField = require('./components/TextField.cjs');
+ let _a2ui_web_core_v0_9 = require("@a2ui/web_core/v0_9");
+-let zod = require("zod");
++let zod = require("zod/v3");
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/index.ts
+diff --git a/dist/react-renderer/a2ui-react/catalog/minimal/index.mjs b/dist/react-renderer/a2ui-react/catalog/minimal/index.mjs
+index ded2e5a..05ed426 100644
+--- a/dist/react-renderer/a2ui-react/catalog/minimal/index.mjs
++++ b/dist/react-renderer/a2ui-react/catalog/minimal/index.mjs
+@@ -5,5 +5,5 @@ import { Column } from "./components/Column.mjs";
+ import { TextField } from "./components/TextField.mjs";
+ import { Catalog, createFunctionImplementation } from "@a2ui/web_core/v0_9";
+-import { z } from "zod";
++import { z } from "zod/v3";
+ 
+ //#region src/react-renderer/a2ui-react/catalog/minimal/index.ts
+diff --git a/dist/react-renderer/create-catalog.d.cts b/dist/react-renderer/create-catalog.d.cts
+index 914ec15..23da1d3 100644
+--- a/dist/react-renderer/create-catalog.d.cts
++++ b/dist/react-renderer/create-catalog.d.cts
+@@ -2,5 +2,5 @@ import { ReactComponentImplementation } from "./a2ui-react/adapter.cjs";
+ import "./a2ui-react/index.cjs";
+ import { Catalog } from "@a2ui/web_core/v0_9";
+-import { ZodObject, ZodRawShape, z } from "zod";
++import { ZodObject, ZodRawShape, z } from "zod/v3";
+ 
+ //#region src/react-renderer/create-catalog.d.ts
+diff --git a/dist/react-renderer/create-catalog.d.mts b/dist/react-renderer/create-catalog.d.mts
+index 1e7d529..b3ada84 100644
+--- a/dist/react-renderer/create-catalog.d.mts
++++ b/dist/react-renderer/create-catalog.d.mts
+@@ -2,5 +2,5 @@ import { ReactComponentImplementation } from "./a2ui-react/adapter.mjs";
+ import "./a2ui-react/index.mjs";
+ import { Catalog } from "@a2ui/web_core/v0_9";
+-import { ZodObject, ZodRawShape, z } from "zod";
++import { ZodObject, ZodRawShape, z } from "zod/v3";
+ 
+ //#region src/react-renderer/create-catalog.d.ts

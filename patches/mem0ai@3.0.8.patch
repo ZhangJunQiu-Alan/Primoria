@@ -1,0 +1,22 @@
+diff --git a/dist/oss/index.js b/dist/oss/index.js
+index e19d5b4..d4f0719 100644
+--- a/dist/oss/index.js
++++ b/dist/oss/index.js
+@@ -2974,5 +2974,5 @@ var import_messages = require("@langchain/core/messages");
+ 
+ // src/oss/src/prompts/index.ts
+-var import_zod2 = require("zod");
++var import_zod2 = require("zod/v3");
+ var factItem = import_zod2.z.union([
+   import_zod2.z.string(),
+diff --git a/dist/oss/index.mjs b/dist/oss/index.mjs
+index ef01b52..0724fa2 100644
+--- a/dist/oss/index.mjs
++++ b/dist/oss/index.mjs
+@@ -2920,5 +2920,5 @@ import {
+ 
+ // src/oss/src/prompts/index.ts
+-import { z as z2 } from "zod";
++import { z as z2 } from "zod/v3";
+ var factItem = z2.union([
+   z2.string(),

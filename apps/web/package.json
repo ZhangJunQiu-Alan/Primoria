@@ -96,7 +96,7 @@
     "matter-js": "^0.20.0",
     "mermaid": "^11.17.2",
     "mind-elixir": "^5.12.2",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "pdf-parse": "^2.4.5",
     "pg": "^8.21.0",
     "postgres": "^3.4.9",
@@ -109,7 +109,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@next/bundle-analyzer": "16.4.2",
+    "@next/bundle-analyzer": "16.4.6",
     "@types/jsdom": "^28.0.3",
     "@types/matter-js": "^0.20.2",
     "@types/node": "^20",
@@ -121,7 +121,7 @@
     "drizzle-kit": "^0.31.10",
     "esbuild": "0.28.0",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "tsx": "^4.22.3",
     "typescript": "^5.7.0",
     "vitest": "^4.1.10"

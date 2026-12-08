@@ -41,7 +41,7 @@ Remove an override once its direct owner resolves the vulnerable dependency.
 | `prismjs <1.30.0 -> 1.30.0` | Web/rendering | Fix DOM clobbering in CopilotKit's refractor syntax-highlighting path. | Refractor directly resolves 1.30.0 or newer. |
 | `undici <6 / 6.x -> 6.29.1`, `7.x -> 7.30.1` | Platform/dependencies | Same-line patches for the Node fetch client. | All production owners require the patched versions. |
 | `ws 8.x <8.21.0 -> 8.21.0` | Agent/runtime | Fix fragmented-message memory exhaustion in production WebSocket clients. | All production owners require 8.21.0 or newer. |
-| `zod 4.x <4.6.6 -> 4.6.6` | Platform/dependencies | Fix `GHSA-mrhx-c7xc-m3w5` issue accumulation for every zod 4 consumer. Web, Agent, and contracts depend on `zod ^4.6.6` directly. | All zod 4 consumers require 4.6.6 or newer. |
+| `zod <4.6.6 -> 4.6.6` | Platform/dependencies | Fix `GHSA-mrhx-c7xc-m3w5`. The AG-UI 0.0.52 core, both A2UI packages, and Mem0's OSS prompt schemas use `zod/v3` from 4.6.6 for schema type and JSON Schema compatibility. The Zod patch rejects oversized constrained collections before parsing their elements on that compatibility path. Web and Agent also retain their request array limits. | All consumers require 4.6.6 or newer and the remaining legacy schemas migrate to the v4 API. |
 
 | `fast-uri 3.x <3.1.9 -> 3.1.9` | Platform/dependencies | Patch scheme, host and path normalization advisories without crossing the 3.x API line. | All owners require 3.1.9 or newer. |
 | `ip-address <=10.7.3 -> 10.7.4` | Platform/dependencies | Bound IPv6 zone identifier matching time. | All owners require 10.7.4 or newer. |
@@ -50,12 +50,9 @@ Remove an override once its direct owner resolves the vulnerable dependency.
 
 ## Temporary Exceptions
 
-Every entry in `scripts/audit-exceptions.json` must be listed here with all
-fields before merging:
-
-| Advisory | Package/path | Owner | Reachability and reason | Compensating control | Expires |
-| --- | --- | --- | --- | --- | --- |
-| `GHSA-mrhx-c7xc-m3w5` (high) | `zod@3.25.76` via `@copilotkit/runtime`, `@copilotkit/shared`, `@copilotkit/a2ui-renderer`, `@a2ui/web_core`, `@ag-ui/core@0.0.52`, `@ag-ui/client@0.0.52`, `mem0ai` | Web/runtime | Reachable: CopilotKit parses `/api/copilotkit` bodies and the Agent parses `/agent` bodies with AG-UI's zod 3 `RunAgentInputSchema`, which records an issue for every invalid array element (3.2 MB of invalid messages measured at ~780 MB of heap). No zod 3 release is patched, and CopilotKit 1.79.1 and AG-UI 1.0.3 still resolve zod 3. Overriding zod 3 to 4.6.6 keeps runtime behavior but turns the AG-UI and CopilotKit type declarations into `unknown`, failing Web typecheck. | Web (after auth) and the Agent reject input with more than `AGENT_INPUT_MAX_ARRAY_ITEMS` (10,000) schema-validated array elements with 413 before AG-UI parses it (`@primoria/contracts/agent-input-limits`); the Agent also caps bodies at 5 MB. | 2026-12-31 |
+There are no active exceptions. Record the advisory, package path, owner,
+reachability, compensating control, and expiry here for each entry added to
+`scripts/audit-exceptions.json`.
 
 ## 2026-10-24 Review
 
@@ -65,11 +62,8 @@ had a 2026-10-12 review date (`GHSA-w5hq-g745-h8pq` / uuid and
 production dependency tree, rather than carried forward with an expired date.
 The fast-uri, ip-address, fast-copy and KaTeX findings are patched above.
 
-The remaining Zod 3 exception expires on 2026-12-31. Registry metadata checked
-on 2026-10-24 still has CopilotKit runtime 1.79.1 depending on Zod 3; a global
-Zod 4 substitution still requires upstream type interoperability. Recheck by
-2026-11-24. `audit:prod` continues to fail automatically after the exception
-expires and for any non-excepted advisory/version combination.
+The Zod 3 exception from this review closed when the production dependency tree
+moved to Zod 4.6.6.
 
 ## 2026-10-29 GraphQL scalar fix
 
