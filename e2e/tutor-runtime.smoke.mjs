@@ -145,7 +145,7 @@ try {
   const pageErrors = [];
   const streamContentTypes = [];
   page.on("pageerror", (error) => {
-    if (!isBrowserNoise(browserName, error.message)) pageErrors.push(error.message);
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.message);
   });
   page.on("response", (response) => {
     const contentType = response.headers()["content-type"] ?? "";

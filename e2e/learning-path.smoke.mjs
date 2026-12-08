@@ -139,7 +139,7 @@ try {
   page = await browser.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => {
-    if (!isBrowserNoise(browserName, error.message)) pageErrors.push(error.message);
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.message);
   });
 
   await page.goto(`${BASE_URL}/auth/sign-in?next=/course/${COURSE_ID}`, { waitUntil: "domcontentloaded" });

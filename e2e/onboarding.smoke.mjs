@@ -180,7 +180,7 @@ try {
   });
   const pageErrors = [];
   page.on("pageerror", (error) => {
-    if (!isBrowserNoise(browserName, error.message)) pageErrors.push(error.stack || error.message);
+    if (!isBrowserNoise(browserName, error)) pageErrors.push(error.stack || error.message);
   });
   page.on("console", (message) => {
     if (message.type() === "error") process.stderr.write(`[browser:error] ${message.text()}\n`);
