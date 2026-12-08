@@ -15,7 +15,7 @@ concurrency:
 jobs:
   deterministic:
     name: Nightly deterministic regression
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       postgres:
@@ -47,7 +47,7 @@ jobs:
 
   browser:
     name: Browser regression (${{ matrix.browser }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -93,7 +93,7 @@ jobs:
 
   production-compose:
     name: Production Compose through Caddy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
