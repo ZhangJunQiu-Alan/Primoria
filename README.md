@@ -705,7 +705,7 @@ Primoria has two complementary visualization paths:
    `open_interactive_component`; Web performs config generation/patching and
    renders a pre-engineered React component. The catalog, Web registry, widget
    map, and shared Agent routing prior are guarded by sync tests.
-   The current registry has 49 components. Above 40 entries the Tutor reads a
+   The current registry has 54 components. Above 40 entries the Tutor reads a
    discipline directory and retrieves bounded candidates through the read-only
    `search_interactive_components` tool. Course planners receive candidate
    capabilities before choosing a mechanism; saved VisualBlocks use the same

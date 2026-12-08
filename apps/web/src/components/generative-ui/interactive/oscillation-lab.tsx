@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { computeOscillation, type OscillationLabConfig } from "@/lib/interactive/components/oscillation-lab";
 import { ScenePlaybackControls, useScenePlayback } from "./primitives/scene-playback";
@@ -13,6 +13,9 @@ export function OscillationLabWidget({ config, onChange }: { config: Oscillation
   const sceneRef = useRef<HTMLDivElement>(null);
   const initial = computeOscillation(config);
   const playback = useScenePlayback(sceneRef, 20);
+  const resetForConfig = useEffectEvent(playback.reset);
+  const configKey = JSON.stringify(config);
+  useEffect(() => { resetForConfig(); }, [configKey]);
   const r = playback.fraction === null ? initial : computeOscillation({ ...config, elapsedSeconds: playback.fraction * 20 });
   const set = <K extends keyof OscillationLabConfig>(key: K, value: OscillationLabConfig[K]) => { playback.reset(); onChange({ ...config, [key]: value }); };
   const pendulum = config.system === "pendulum";

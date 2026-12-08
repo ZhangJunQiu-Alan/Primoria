@@ -1,0 +1,155 @@
+{
+  "components": [
+    {
+      "componentId": "cs.binary-search-tree",
+      "version": 1,
+      "name": {
+        "zh-CN": "二叉搜索树",
+        "en": "Binary search tree"
+      },
+      "catalogDescription": {
+        "zh-CN": "逐步插入与查找键、树高与遍历顺序",
+        "en": "Step through key insertion and lookup, tree height, and traversal order"
+      },
+      "teachingPurpose": {
+        "zh-CN": "逐次比较并沿左或右子树插入与查找。观察相等后跳过重复键，以及未命中时走到的空分支。对比升序和中位键优先插入的树高，理解按前序重插能重建原树、按中序重插会退化成链。",
+        "en": "Follow comparisons into the left or right subtree during insertion and lookup. See how an equality comparison leads to skipping a duplicate, and where an unsuccessful lookup reaches an empty branch. Compare tree heights from ascending and median-first insertions, then see why reinserting in pre-order rebuilds the original tree and reinserting in in-order creates a chain."
+      },
+      "primaryAction": "construct",
+      "disciplineTags": [
+        "computer-science"
+      ],
+      "capabilityTags": [
+        "binary-search-tree",
+        "tree-insertion",
+        "tree-search",
+        "tree-height",
+        "tree-traversal"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "binarySearchTree"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 15,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99
+            },
+            "default": [50, 30, 70, 20, 40, 60, 80]
+          },
+          "operation": {
+            "type": "string",
+            "enum": ["insert", "search"],
+            "default": "insert"
+          },
+          "searchKey": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99,
+            "default": 60
+          },
+          "traversal": {
+            "type": "string",
+            "enum": ["none", "inorder", "preorder", "postorder"],
+            "default": "inorder"
+          }
+        },
+        "required": ["values", "operation", "searchKey", "traversal"],
+        "default": {
+          "values": [50, 30, 70, 20, 40, 60, 80],
+          "operation": "insert",
+          "searchKey": 60,
+          "traversal": "inorder"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「再插入一个 X」在 values 末尾追加一个键，最多 15 项，满 15 项就维持原序列。X 必须是 1–99 的整数。允许追加已存在的键，演示先比较相等再跳过。若当前在查找模式，切换到 insert。",
+          "en": "For “insert another X,” append one key to values. Keep the current sequence when it already has 15 entries. X must be an integer from 1 to 99. Existing keys can be appended so the trace shows an equality comparison followed by skipping the duplicate. Switch to insert if currently in search mode."
+        },
+        {
+          "zh-CN": "「按从小到大插入」去重并将 values 改为升序。「改成平衡插入顺序」去重后递归先放中位键，偶数项取较小中位键。两者均使用 insert。",
+          "en": "For “insert from smallest to largest,” remove duplicates and put values in ascending order. For “use a balanced insertion order,” remove duplicates and recursively place the median first, using the lower median for even counts. Use insert in both cases."
+        },
+        {
+          "zh-CN": "「查找 X」设 operation=search、searchKey=X。「查大一点的键 / 查小一点的键」令 searchKey 加 / 减 1，并限制在 [1,99]，同时设 operation=search。",
+          "en": "For “find X,” set operation=search and searchKey=X. For “try a slightly larger or smaller key,” add or subtract 1 from searchKey, clamp it to [1,99], and set operation=search."
+        },
+        {
+          "zh-CN": "「看中序 / 前序遍历」只设 traversal=inorder / preorder，保留 values。「按中序重新插入」按从小到大插入处理。",
+          "en": "For “show in-order or pre-order traversal,” set traversal to inorder or preorder and keep values. For “reinsert in in-order traversal order,” use ascending insertion."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "适用范围之外：删除节点、AVL 或红黑树的自平衡旋转、B 树、堆及优先队列、非整数键（含字符串）和保留重复键的策略。",
+          "en": "Outside this component's scope are deletion, AVL or red-black balancing rotations, B-trees, heaps and priority queues, non-integer keys including strings, and policies that store duplicate keys."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "演示二叉搜索树依次插入 50、30、70、20、40。",
+          "en": "Show a binary search tree inserting 50, 30, 70, 20, and 40 in that order."
+        },
+        {
+          "zh-CN": "为什么按升序插入会让二叉搜索树查找变慢？",
+          "en": "Why does inserting keys in ascending order make a binary search tree slow?"
+        },
+        {
+          "zh-CN": "帮我沿二叉搜索树查找 65，看看在哪个节点之后走到空分支。",
+          "en": "Look up 65 in the binary search tree and show which node leads to an empty branch."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "二叉搜索树",
+          "二叉查找树",
+          "BST",
+          "binary search tree",
+          "插入节点",
+          "树的高度",
+          "中序遍历",
+          "前序遍历",
+          "后序遍历",
+          "in-order traversal",
+          "tree height",
+          "退化成链表",
+          "degenerate tree"
+        ],
+        "concepts": [
+          "binary-search-tree",
+          "tree-insertion",
+          "tree-search",
+          "tree-height",
+          "in-order-traversal",
+          "median-first-insertion"
+        ],
+        "stages": ["senior", "university"],
+        "supports": [
+          "逐次比较及左右分支",
+          "插入顺序影响树高",
+          "单路径查找及未命中的空分支",
+          "中序、前序和后序遍历及重插后的树形",
+          "重复键的相等比较与跳过"
+        ],
+        "excludes": [
+          "删除节点",
+          "AVL 或红黑树的自平衡旋转",
+          "B 树",
+          "堆及优先队列",
+          "非整数键",
+          "保留重复键"
+        ],
+        "referenceIds": []
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { computeProjectile, type ProjectileLabConfig } from "@/lib/interactive/components/projectile-lab";
 import { ScenePlaybackControls, useScenePlayback } from "./primitives/scene-playback";
@@ -13,6 +13,9 @@ export function ProjectileLabWidget({ config, onChange }: { config: ProjectileLa
   const sceneRef = useRef<HTMLDivElement>(null);
   const initial = computeProjectile(config);
   const playback = useScenePlayback(sceneRef, initial.flightTime);
+  const resetForConfig = useEffectEvent(playback.reset);
+  const configKey = JSON.stringify(config);
+  useEffect(() => { resetForConfig(); }, [configKey]);
   const r = playback.fraction === null ? initial : computeProjectile({ ...config, progress: playback.fraction });
   const vacuum = computeProjectile({ ...config, drag: 0 });
   const xmax = Math.max(5, vacuum.range * 1.1, r.range * 1.1);

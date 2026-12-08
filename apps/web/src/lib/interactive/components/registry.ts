@@ -1,3 +1,8 @@
+import { collisionLabComponent } from "./collision-lab";
+import { keplerOrbitComponent } from "./kepler-orbit";
+import { gradientDescentComponent } from "./gradient-descent";
+import { binarySearchTreeComponent } from "./binary-search-tree";
+import { molecularOrbitalsComponent } from "./molecular-orbitals";
 import { parabolaIntersectionsComponent } from "./parabola-intersections";
 import { wireResistanceComponent } from "./wire-resistance";
 import { closedCircuitComponent } from "./closed-circuit";
@@ -56,6 +61,11 @@ import type { ImplementedComponent, RegistryEntry } from "./types";
 // components/generative-ui/interactive.
 
 const componentModules: RegistryEntry[] = [
+  collisionLabComponent,
+  keplerOrbitComponent,
+  gradientDescentComponent,
+  binarySearchTreeComponent,
+  molecularOrbitalsComponent,
   parabolaIntersectionsComponent,
   wireResistanceComponent,
   closedCircuitComponent,

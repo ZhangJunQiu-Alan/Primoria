@@ -1,0 +1,112 @@
+{
+  "components": [
+    {
+      "componentId": "chem.molecular-orbitals",
+      "version": 1,
+      "name": {
+        "zh-CN": "分子轨道能级图",
+        "en": "Molecular orbital diagram"
+      },
+      "catalogDescription": {
+        "zh-CN": "同核双原子分子轨道、电子填充、键级与磁性",
+        "en": "Homonuclear diatomic molecular orbitals, electron filling, bond order and magnetism"
+      },
+      "teachingPurpose": {
+        "zh-CN": "区分 H₂ 至 Ne₂ 及其离子的总电子数与价电子数，比较前线能级、键级、磁性与可旋转的轨道节面。",
+        "en": "Distinguish total and valence electron counts for H₂ through Ne₂ and their ions, and compare frontier levels, bond order, magnetism, and nodal planes in a rotatable orbital view."
+      },
+      "primaryAction": "explore-spatial",
+      "disciplineTags": ["chemistry"],
+      "capabilityTags": ["molecular-orbitals", "electron-filling", "bond-order", "paramagnetism", "nodal-planes"],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "molecularOrbitals"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "molecule": {
+            "type": "string",
+            "enum": ["H2", "He2", "Li2", "Be2", "B2", "C2", "N2", "O2", "F2", "Ne2"],
+            "default": "O2"
+          },
+          "charge": {
+            "type": "integer",
+            "minimum": -2,
+            "maximum": 2,
+            "default": 0
+          },
+          "selectedOrbital": {
+            "type": "string",
+            "enum": ["sigma-s", "sigma-star-s", "pi-p", "pi-star-p", "sigma-p", "sigma-star-p"],
+            "default": "pi-star-p"
+          }
+        },
+        "required": ["molecule", "charge", "selectedOrbital"],
+        "default": {
+          "molecule": "O2",
+          "charge": 0,
+          "selectedOrbital": "pi-star-p"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「加一个电子」将 charge 减 1，最低为 −2；「变成负离子」在 charge ≥ 0 时设 charge=−1，已是负离子则保持。",
+          "en": "For ‘add an electron’, decrease charge by 1, clamping at −2. For ‘make it a negative ion’, set charge to −1 when charge ≥ 0 and keep it when already negative."
+        },
+        {
+          "zh-CN": "「失去一个电子」将 charge 加 1，最高为 +2。",
+          "en": "For ‘remove an electron’, increase charge by 1, clamping at +2."
+        },
+        {
+          "zh-CN": "「看反键 π 轨道」只设 selectedOrbital=pi-star-p；「看中性 O₂ 的 SOMO」设 molecule=O2、charge=0、selectedOrbital=pi-star-p。",
+          "en": "For ‘show the antibonding π orbital’, only set selectedOrbital to pi-star-p. For ‘show the SOMO of neutral O₂’, set molecule to O2, charge to 0, and selectedOrbital to pi-star-p."
+        },
+        {
+          "zh-CN": "「换成氮气」设 molecule=N2，保留现有 charge（中性为 0）；明确要求中性时设 charge=0。",
+          "en": "For ‘switch to nitrogen’, set molecule to N2 and preserve the current charge (0 for neutral). Set charge to 0 when the learner explicitly asks for the neutral molecule."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "异核双原子分子（CO、NO、HF）、多原子或苯的休克尔轨道、过渡金属 d 轨道成键。",
+          "en": "Heteronuclear diatomics (CO, NO, HF), polyatomic or benzene Hückel orbitals, and transition-metal d-orbital bonding."
+        },
+        {
+          "zh-CN": "定量轨道能量、计算电子密度和光电子能谱。",
+          "en": "Quantitative orbital energies, calculated electron densities, and photoelectron spectra."
+        },
+        {
+          "zh-CN": "轨道杂化及 VSEPR 构型；VSEPR 构型使用 chem.molecular-geometry。",
+          "en": "Orbital hybridization and VSEPR structure; use chem.molecular-geometry for VSEPR structure."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "为什么液氧会被磁铁吸引？在 O₂ 的分子轨道能级图上指出未成对电子。",
+          "en": "Why is liquid oxygen attracted to a magnet? Show the unpaired electrons on the O₂ molecular orbital diagram."
+        },
+        {
+          "zh-CN": "用分子轨道比较 N₂ 和 N₂⁺ 的键级。",
+          "en": "Compare the bond order of N₂ and N₂⁺ using molecular orbitals."
+        },
+        {
+          "zh-CN": "旋转反键 π 轨道，看看相位在哪两个节面上改变。",
+          "en": "Rotate the antibonding π orbital to see the two nodal planes across which its phase changes."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "分子轨道", "分子轨道理论", "成键轨道", "反键轨道", "键级", "顺磁性", "抗磁性", "氧气顺磁性",
+          "MO diagram", "molecular orbital", "bonding orbital", "antibonding orbital", "bond order", "paramagnetism"
+        ],
+        "concepts": ["molecular-orbitals", "electron-filling", "hunds-rule", "frontier-orbitals", "bond-order", "paramagnetism", "orbital-phase", "nodal-planes"],
+        "stages": ["senior", "university"],
+        "supports": ["同核双原子 H₂ 至 Ne₂ 及 ±1、±2 离子的定性 LCAO", "总电子数、价电子数与 KK 核心电子", "σ2p 与 π2p 能级交换", "HOMO、SOMO、LUMO 能级", "键级和未成对电子", "可旋转的相位与节面示意"],
+        "excludes": ["异核双原子及多原子轨道", "定量轨道能量及电子密度", "轨道杂化", "过渡金属 d 轨道成键", "光电子能谱"],
+        "referenceIds": []
+      }
+    }
+  ]
+}

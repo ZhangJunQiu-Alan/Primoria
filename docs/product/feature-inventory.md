@@ -5,6 +5,7 @@
 2026-10-29 发布前补充核对：更新下方 KG 审批状态、默认定位门禁和路由用例数。
 后续生产发布与验收记录见 [部署记录](../supabase-deployment.md) 和
 [回归记录](../integration-regression-testing.md)；§5 保留原始文档核对时的证据。
+2026-12-09 补充：交互可视化目录新增一维碰撞、开普勒轨道、梯度下降、二叉搜索树和分子轨道能级图，共 54 项。
 
 本记录按页面、API、运行时模块、共享目录和测试文件核对当前实现，用于回答
 “项目目前有哪些功能”。“已实现”表示存在可追踪的代码路径，不代表本次已完成
@@ -26,7 +27,7 @@
 | 课时学习 | 一次阅读一个内容块，课程进度和当前课时导航，侧栏 Tutor，选中文本提问；讲解、类比、图片、交互图、测验、代码、迁移应用、思维导图、幻灯片、练习单共 10 种块 | `apps/web/src/components/course/{course-detail-client,course-ai-assistant-panel,block-renderer}.tsx`、`apps/web/src/lib/courses/types.ts` |
 | 课程内容编辑 | 自然语言改写选中块/文字；添加、转换、删除、移动块；代码和思维导图编辑持久化 | `apps/web/src/components/course/course-ai-assistant-panel.tsx`、`code-block-view.tsx`、`mind-map-block-renderer.tsx`；`POST /api/courses/[id]/edit`、`PATCH /api/courses/[id]/blocks/[blockId]` |
 | 浏览器代码运行 | 编辑并执行 Python、JavaScript，显示输出/错误；Web Worker 串行运行，执行超时中止；Python 使用 Pyodide | `apps/web/src/components/course/code-block-view.tsx`、`apps/web/src/lib/code-runner/` |
-| 交互可视化 | 49 个目录组件，支持自然语言创建/调整和控件操作；聊天配置保存与恢复；课程内复用同一组件；结构化渲染器与自定义沙箱作为回退 | `data/visualization-components/catalog.v1.json`、`apps/web/src/lib/interactive/`、`apps/web/src/components/generative-ui/`、`apps/agent/src/tools/{interactive,renderers,visualization}.mjs` |
+| 交互可视化 | 54 个目录组件，支持自然语言创建/调整和控件操作；聊天配置保存与恢复；课程内复用同一组件；结构化渲染器与自定义沙箱作为回退 | `data/visualization-components/catalog.v1.json`、`apps/web/src/lib/interactive/`、`apps/web/src/components/generative-ui/`、`apps/agent/src/tools/{interactive,renderers,visualization}.mjs` |
 | 测验与自适应进度 | 幂等提交课程测验、重试恢复；规则计算概念掌握度；继续、复习或补救建议；确认建议后生成/进入目标课时 | `apps/web/src/app/api/courses/[id]/quiz/route.ts`、`apps/web/src/lib/mastery/`、`apps/web/src/lib/courses/learning-progress-*` |
 | 学习者背景与偏好 | 手动添加、编辑、忽略 Facts；界面移除会保留 dismissed 标记；背景文本后台提取；保留证据；供 Tutor 和后续课时规划使用 | `/settings/facts`；`apps/web/src/lib/learner-facts/`、`apps/web/src/lib/ai/extractor/`、`apps/web/src/app/api/learner-facts/` |
 | 个人成长 | 服务端 XP 账本、8 个等级、3 项每日任务、连续任务天数、10 项成就、当前课程任务图；课程测验/课时成功写入后展示奖励提示 | `/profile`；`apps/web/src/lib/gamification/{catalog,store,time}.ts`、`apps/web/src/components/profile/gamification-hub.tsx` |
@@ -49,7 +50,7 @@
   新目标的冷启动定位默认启用审批门禁，`PRIMORIA_REQUIRE_APPROVED_KG=0` 可关闭；
   启用时有已批准图谱就只从它们选择锚点，已有课程与直接图谱读取仍可解析；若没有任何
   已批准图谱，当前 helper 会保留全库候选，不能描述为绝对禁止未审图谱。
-- **可视化**：49 个目录条目均标为 `implemented`，覆盖理工、人文、语言、音乐、艺术等。
+- **可视化**：54 个目录条目均标为 `implemented`，覆盖理工、人文、语言、音乐、艺术等。
   超过 40 个时 Agent 先查目录，再发出组件信号；具体配置由 Web 生成、校验、保存。
   组件数不表示全部参考站点场景已覆盖，也不替代逐项真人验收。
 - **目标路由**：永久中英双语数据集当前有 1,726 条用例，保留 1,718 条最低覆盖要求，

@@ -1,0 +1,138 @@
+{
+  "components": [
+    {
+      "componentId": "cs.gradient-descent",
+      "version": 1,
+      "name": {
+        "zh-CN": "梯度下降实验室",
+        "en": "Gradient descent lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "二维损失曲面上的梯度下降、学习率与动量",
+        "en": "Gradient descent, learning rate and momentum on two-parameter loss surfaces"
+      },
+      "teachingPurpose": {
+        "zh-CN": "比较重球动量如何改变学习率的稳定上界，区分逐渐减弱的来回跨越与持续振荡，并观察起点如何影响双极小值曲面上的结果。",
+        "en": "Explore how heavy-ball momentum changes the stable learning-rate limit, distinguish shrinking zig-zags from sustained oscillation, and see how the start affects which minimum is reached."
+      },
+      "primaryAction": "adjust",
+      "disciplineTags": ["computer-science", "mathematics"],
+      "capabilityTags": ["gradient-descent", "learning-rate", "heavy-ball-momentum", "loss-landscape"],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "gradientDescent"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "type": "string",
+            "enum": ["bowl", "narrow-valley", "two-minima"],
+            "default": "narrow-valley"
+          },
+          "learningRate": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1.2,
+            "default": 0.15
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.95,
+            "default": 0
+          },
+          "startX": {
+            "type": "number",
+            "minimum": -3,
+            "maximum": 3,
+            "default": -2.5
+          },
+          "startY": {
+            "type": "number",
+            "minimum": -3,
+            "maximum": 3,
+            "default": 1.5
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 30
+          }
+        },
+        "required": ["surface", "learningRate", "momentum", "startX", "startY", "steps"],
+        "default": {
+          "surface": "narrow-valley",
+          "learningRate": 0.15,
+          "momentum": 0,
+          "startX": -2.5,
+          "startY": 1.5,
+          "steps": 30
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「学习率大一点」将 learningRate 加倍，上限 1.2。「小一点」将 learningRate 减半，下限 0.01。",
+          "en": "For “a higher learning rate,” double learningRate up to 1.2. For “a lower learning rate,” halve it down to 0.01."
+        },
+        {
+          "zh-CN": "「加动量」设 momentum=0.9。「关闭动量」设 momentum=0。",
+          "en": "For “add momentum,” set momentum to 0.9. For “turn momentum off,” set it to 0."
+        },
+        {
+          "zh-CN": "「从另一边出发」将 startX 取相反数，仍在 [−3, 3] 内。「换损失曲面」只修改 surface，保留学习率和动量。",
+          "en": "For “start on the other side,” negate startX, which stays within [−3, 3]. When switching surfaces, change only surface and keep the learning rate and momentum."
+        },
+        {
+          "zh-CN": "学习率稳定上界随 β 变化，为 2(1 + β)/L。双极小值曲面上的上界只适用于所选极小点附近。",
+          "en": "The stable learning-rate limit changes with β and equals 2(1 + β)/L. On the two-minima surface, this limit only applies near the selected minimum."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "超出本组件范围的请求包括随机或小批量梯度噪声、Adam 或 RMSProp 等自适应优化器、基于数据训练真实神经网络、超过两个参数、约束优化和牛顿法。",
+          "en": "Use another approach for stochastic or mini-batch gradient noise, adaptive optimizers such as Adam or RMSProp, training a real neural network on data, more than two parameters, constrained optimization or Newton’s method."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "学习率太大为什么会发散？用梯度下降演示一下。",
+          "en": "Can you show why gradient descent diverges when the learning rate is too high?"
+        },
+        {
+          "zh-CN": "在狭长谷里把动量设为 0.9，比较学习率 0.37 和 0.39 的走势。",
+          "en": "Set momentum to 0.9 in the narrow valley and compare what happens at learning rates 0.37 and 0.39."
+        },
+        {
+          "zh-CN": "从两个谷的不同侧出发，会落到同一个最小值吗？",
+          "en": "If I start on opposite sides of the two valleys, will I reach the same minimum?"
+        }
+      ],
+      "search": {
+        "aliases": [
+          "梯度下降",
+          "学习率",
+          "损失函数",
+          "损失曲面",
+          "动量法",
+          "局部最小值",
+          "全局最小值",
+          "收敛与发散",
+          "gradient descent",
+          "learning rate",
+          "loss surface",
+          "momentum optimizer",
+          "local minimum",
+          "divergence"
+        ],
+        "concepts": ["gradient-descent", "learning-rate", "heavy-ball-momentum", "local-and-global-minima", "convergence"],
+        "stages": ["senior", "university"],
+        "supports": ["二维解析损失的全批量梯度下降", "重球动量与学习率稳定上界", "迭代轨迹、线性与对数损失图、持续振荡", "双极小值曲面的起点比较与局部稳定性"],
+        "excludes": ["随机或小批量梯度噪声", "Adam 或 RMSProp 等自适应优化器", "真实神经网络训练", "超过两个参数", "约束优化", "牛顿法"],
+        "referenceIds": []
+      }
+    }
+  ]
+}

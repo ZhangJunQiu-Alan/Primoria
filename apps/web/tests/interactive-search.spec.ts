@@ -45,6 +45,15 @@ describe("shared semantic visualization index", () => {
     ["阿基米德原理浮力", "physics.buoyancy-lab"],
     ["杠杆平衡和力臂", "physics.lever-balance"],
     ["单摆周期和摆长", "physics.oscillation-lab"],
+    ["弹性碰撞和完全非弹性碰撞", "physics.collision-lab"],
+    ["为什么行星在近日点跑得更快", "astronomy.kepler-orbit"],
+    ["Show an elliptical planetary orbit and Kepler's third law", "astronomy.kepler-orbit"],
+    ["梯度下降学习率太大为什么会发散", "cs.gradient-descent"],
+    ["二叉搜索树插入节点", "cs.binary-search-tree"],
+    ["binary search tree insertion", "cs.binary-search-tree"],
+    ["氧气为什么是顺磁性的", "chem.molecular-orbitals"],
+    ["分子的空间构型", "chem.molecular-geometry"],
+    ["冒泡排序", "cs.sorting-steps"],
   ])("ranks %s first for its own component, ahead of confusable neighbours", (query, expected) => {
     expect(searchInteractiveComponents({ query, limit: 3 })[0]?.componentId).toBe(expected);
   });

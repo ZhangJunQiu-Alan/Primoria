@@ -1,0 +1,182 @@
+{
+  "components": [
+    {
+      "componentId": "astronomy.kepler-orbit",
+      "version": 1,
+      "name": {
+        "zh-CN": "开普勒轨道实验室",
+        "en": "Kepler orbit lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "单个天体的二维椭圆轨道、面积定律与周期定律",
+        "en": "One body's 2-D elliptical orbit, the equal-area law, and the period law"
+      },
+      "teachingPurpose": {
+        "zh-CN": "观察椭圆焦点和切向速度，用比角动量守恒解释等时扫掠，并比较半长轴和中心质量对周期的影响。",
+        "en": "Observe the foci and tangential velocity, use conservation of specific angular momentum to explain equal-time sweeps, and compare the effects of semi-major axis and central mass on period."
+      },
+      "primaryAction": "simulate",
+      "disciplineTags": [
+        "astronomy",
+        "physics"
+      ],
+      "capabilityTags": [
+        "kepler-laws",
+        "elliptical-orbits",
+        "equal-area-sweeps",
+        "angular-momentum-conservation",
+        "orbital-period-scaling"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "keplerOrbit"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "semiMajorAxis": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 40,
+            "default": 1
+          },
+          "eccentricity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9,
+            "default": 0.5
+          },
+          "centralMass": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10,
+            "default": 1
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.1
+          },
+          "sweepInterval": {
+            "type": "number",
+            "minimum": 0.02,
+            "maximum": 0.25,
+            "default": 0.1
+          },
+          "focus": {
+            "type": "string",
+            "enum": [
+              "shape",
+              "areas",
+              "period"
+            ],
+            "default": "areas"
+          }
+        },
+        "required": [
+          "semiMajorAxis",
+          "eccentricity",
+          "centralMass",
+          "progress",
+          "sweepInterval",
+          "focus"
+        ],
+        "default": {
+          "semiMajorAxis": 1,
+          "eccentricity": 0.5,
+          "centralMass": 1,
+          "progress": 0.1,
+          "sweepInterval": 0.1,
+          "focus": "areas"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "更扁一点：eccentricity 加 0.1，最多 0.9；更圆一点：减 0.1，最少 0。",
+          "en": "For a more elongated ellipse, add 0.1 to eccentricity up to 0.9. For a more circular orbit, subtract 0.1 down to 0."
+        },
+        {
+          "zh-CN": "像火星或木星：分别取 semiMajorAxis 为 1.524 或 5.203 AU；只调整半长轴时保留偏心率和中心质量。",
+          "en": "Use a semiMajorAxis of 1.524 AU for Mars or 5.203 AU for Jupiter. Keep eccentricity and central mass when changing only the semi-major axis."
+        },
+        {
+          "zh-CN": "中心天体质量加倍：centralMass 乘 2，最多 10。",
+          "en": "To double the central body's mass, multiply centralMass by 2 and cap it at 10."
+        },
+        {
+          "zh-CN": "正圆：设 eccentricity 为 0；和地球一样圆：只将 eccentricity 设为约 0.017。",
+          "en": "Set eccentricity to 0 for a perfect circle. For an orbit as circular as Earth's, change only eccentricity to about 0.017."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "本组件只演示单个天体的一条二维椭圆轨道；三维或多行星的太阳系模拟器不在范围内。",
+          "en": "This component shows one two-dimensional elliptical orbit of a single body; 3-D or multi-planet solar-system simulators are out of scope."
+        },
+        {
+          "zh-CN": "多体摄动、偏心率不小于 1 的抛物线或双曲线、轨道转移机动、特定日期的星历或实际位置、相对论近日点进动。",
+          "en": "Use another model for n-body perturbations, parabolic or hyperbolic paths with e ≥ 1, orbital transfer maneuvers, date-specific ephemerides or positions, and relativistic precession."
+        },
+        {
+          "zh-CN": "天然卫星的盈亏变化应使用 astronomy.moon-phases。",
+          "en": "Use astronomy.moon-phases for lunar phases."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "为什么行星在近日点跑得更快？演示开普勒第二定律。",
+          "en": "Why does a planet move faster near perihelion? Show me Kepler's second law."
+        },
+        {
+          "zh-CN": "画一条偏心率为 0.7 的轨道，把它的周期和地球的比一比。",
+          "en": "Show an orbit with eccentricity 0.7 and compare its period with Earth's."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "开普勒定律",
+          "开普勒第二定律",
+          "开普勒第三定律",
+          "面积定律",
+          "周期定律",
+          "椭圆轨道",
+          "近日点",
+          "远日点",
+          "Kepler's laws",
+          "elliptical orbit",
+          "equal areas",
+          "orbital period",
+          "perihelion",
+          "aphelion"
+        ],
+        "concepts": [
+          "kepler-laws",
+          "ellipse-foci",
+          "orbital-eccentricity",
+          "areal-velocity",
+          "specific-angular-momentum",
+          "orbital-period-scaling"
+        ],
+        "stages": [
+          "senior",
+          "university"
+        ],
+        "supports": [
+          "椭圆的两个焦点",
+          "切向速度、比角动量守恒与等时扫掠",
+          "八颗行星的周期双对数比较"
+        ],
+        "excludes": [
+          "三维或多行星太阳系模拟器",
+          "多体摄动",
+          "非束缚轨道与轨道转移",
+          "指定日期的星历与位置",
+          "相对论近日点进动"
+        ],
+        "referenceIds": []
+      }
+    }
+  ]
+}
