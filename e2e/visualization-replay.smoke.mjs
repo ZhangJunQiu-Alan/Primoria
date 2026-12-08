@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
-import { chromium } from "playwright";
+import * as playwright from "playwright";
 
 const out = await mkdtemp(join(tmpdir(), "primoria-replay-test-"));
 const manifest = process.env.VISUALIZATION_REPLAY_MANIFEST;
@@ -24,7 +24,9 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ headless: true });
+const browserName = process.env.REGRESSION_BROWSER || "chromium";
+if (!playwright[browserName]?.launch) throw new Error(`Unsupported REGRESSION_BROWSER: ${browserName}`);
+const browser = await playwright[browserName].launch({ headless: true });
 const report = { status: "running", origin, components: data.gallery.length, viewports: [], errors: [], apiRequests: [], checks: [] };
 try {
   const page = await browser.newPage();
