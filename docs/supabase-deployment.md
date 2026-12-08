@@ -277,3 +277,48 @@ activation to about 1.1/s right after it. Rollback means re-pointing
 `/srv/primoria/current` and running compose from
 `/srv/primoria/releases/20261029-controls-eaf2fd5f`. The private record is
 under `.private/deployment/20261129-idle-backoff/`.
+
+## 2026-12-09 main release
+
+Release `20261209-main-ff2e7063` deploys `origin/main` at `ff2e7063`, which
+contains PRs #78–#80. Those PRs add CI fixes; drop zod 3, apply the Next.js
+16.4.6 security patches, and self-host fonts; and add five catalog components
+(54 entries). The release replaces `20261129-idle-backoff-baa675e0`. There was
+no schema change, so `migrate` and `agent-migrate` were not run; the release
+overlay now points both at the new worker and Agent images.
+
+Because dependencies changed, the worker, Agent and Web images were rebuilt in
+full from `docker/app.Dockerfile`. Earlier releases layered changed files onto
+the running images instead. The release directory is a `git archive` of the
+commit (1,683 files, hash-verified on the server) plus the preserved
+custom-domain Caddy overlay. Build cache older than 30 days (8.2 GB) was pruned
+first. The root filesystem is at 86% after the build.
+
+Tests ran inside the new images with no network, a read-only root and all
+capabilities dropped. All passed:
+
+- worker polling and job-queue health (9 tests);
+- Web readiness, catalog search, the five new component suites and playback
+  sync (289 tests);
+- the Agent runtime-worker unit.
+
+A pre-deploy custom dump (TOC verified) and an incremental Storage backup of
+1,493 objects ran before activation. Agent, the three workers, Web and Caddy
+were then recreated with health waits and automatic rollback.
+
+Verified live:
+
+- All six services are healthy.
+- `/`, `/welcome`, `/login` and `/api/health` return 200, with the database, KG
+  schema and embeddings, and job queues all ok.
+- `www` redirects to the apex.
+- Unauthenticated course and interactive-component requests are denied.
+- The Web image carries revision `ff2e7063`, Next.js 16.4.6 and 54 catalog
+  entries, including the five new components.
+- Fonts are served from `/_next/static/media`, and no page references Google
+  Fonts.
+
+No real-model smoke test was run for this release. To roll back, re-point
+`/srv/primoria/current` and run compose from
+`/srv/primoria/releases/20261129-idle-backoff-baa675e0`. The private record is
+under `.private/deployment/20261209-main/`.
