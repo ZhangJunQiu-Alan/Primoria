@@ -1,21 +1,42 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Newsreader, Noto_Sans_SC, Noto_Serif_SC } from "next/font/google";
+import localFont from "next/font/local";
 import "katex/dist/katex.min.css";
 import "mind-elixir/style.css";
+import "./fonts/subsets.css";
 import "./globals.css";
 import { I18nProvider } from "@/lib/i18n/client";
 import { getCurrentUiLanguage } from "@/lib/i18n/server";
 import { getDictionary } from "@/lib/i18n/dictionaries";
 import { NAV_COLLAPSE_BOOTSTRAP_SCRIPT } from "@/lib/nav-collapse";
 
-const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
-const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
-const newsreader = Newsreader({ subsets: ["latin"], style: ["normal", "italic"], axes: ["opsz"], variable: "--font-newsreader" });
-// CJK faces ship as unicode-range slices; there is no subset to preload.
-const notoSansSC = Noto_Sans_SC({ weight: ["400", "500"], preload: false, variable: "--font-noto-sans-sc" });
-const notoSerifSC = Noto_Serif_SC({ weight: ["400", "500", "600"], preload: false, variable: "--font-noto-serif-sc" });
+const geist = localFont({
+  src: "./fonts/geist/geist-latin.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-geist",
+  adjustFontFallback: false,
+  fallback: ["Geist Subsets"],
+});
+const geistMono = localFont({
+  src: "./fonts/geist-mono/geist-mono-latin.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-geist-mono",
+  adjustFontFallback: false,
+  fallback: ["Geist Mono Subsets"],
+});
+const newsreader = localFont({
+  src: [
+    { path: "./fonts/newsreader/newsreader-latin.woff2", weight: "200 800", style: "normal" },
+    { path: "./fonts/newsreader/newsreader-latin-italic.woff2", weight: "200 800", style: "italic" },
+  ],
+  display: "swap",
+  variable: "--font-newsreader",
+  adjustFontFallback: false,
+  fallback: ["Newsreader Subsets"],
+});
 
-const fontVariables = [geist, geistMono, newsreader, notoSansSC, notoSerifSC].map((font) => font.variable).join(" ");
+const fontVariables = [geist, geistMono, newsreader].map((font) => font.variable).join(" ");
 
 export const metadata: Metadata = {
   title: "Primoria | Adaptive STEM Learning",
