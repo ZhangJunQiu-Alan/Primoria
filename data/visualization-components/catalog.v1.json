@@ -1750,8 +1750,8 @@
         "zh-CN": "文本细读"
       },
       "catalogDescription": {
-        "en": "Annotate short passages by quoting evidence and explaining a literary or rhetorical effect.",
-        "zh-CN": "通过引用证据并解释文学或修辞效果来标注短文本。"
+        "en": "Close-read any short poem or passage: quote lines and annotate diction, imagery, syntax and effect",
+        "zh-CN": "细读任意短诗或短文：引用原句，标注措辞、意象、句法与效果"
       },
       "teachingPurpose": {
         "en": "Tie interpretation to exact language rather than detached thematic claims.",
@@ -3415,8 +3415,8 @@
         "en": "Resistor circuit laboratory"
       },
       "catalogDescription": {
-        "zh-CN": "欧姆定律、串并联分流分压、电功率和开关",
-        "en": "Ohm's law, two resistors in series or parallel, voltage and current division"
+        "zh-CN": "两个电阻固定串联或并联的欧姆定律与分压分流，不能自由接线",
+        "en": "Ohm's law and division for two resistors in a fixed series or parallel layout; no free-form wiring"
       },
       "teachingPurpose": {
         "zh-CN": "欧姆定律、串并联分流分压、电功率和开关",
@@ -7227,8 +7227,8 @@
         "en": "Poetry imagery and textual evidence"
       },
       "catalogDescription": {
-        "zh-CN": "秋思、登鹳雀楼、静夜思的诗景、证据、意象归类与词语补全",
-        "en": "Three bundled classical poems, interpretive landscapes, exact quotations, imagery grouping and phrase completion"
+        "zh-CN": "仅限内置的秋思、登鹳雀楼、静夜思三首：诗景、意象归类与补全",
+        "en": "Only the three bundled poems (Autumn Thoughts, Stork Tower, Quiet Night): scenes, imagery grouping and completion"
       },
       "teachingPurpose": {
         "zh-CN": "秋思、登鹳雀楼、静夜思的诗景、证据、意象归类与词语补全",
@@ -7378,6 +7378,886 @@
         "referenceIds": [
           "shiguang.chinese.junior.c7a_m04"
         ]
+      }
+    },
+    {
+      "componentId": "physics.collision-lab",
+      "version": 1,
+      "name": {
+        "zh-CN": "一维碰撞实验室",
+        "en": "One-dimensional collision lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "两车一维碰撞：动量守恒、动能损失与恢复系数",
+        "en": "One-dimensional cart collisions, momentum conservation, kinetic energy loss, and restitution"
+      },
+      "teachingPurpose": {
+        "zh-CN": "比较两辆小车迎面或追尾碰撞前后的速度、动量和动能，将冲量与动量变化对应，观察恢复系数如何改变动能向内能的转化。",
+        "en": "Compare velocities, momentum, and kinetic energy before and after head-on or catch-up collisions, relate impulse to momentum change, and observe how restitution controls energy conversion."
+      },
+      "primaryAction": "simulate",
+      "disciplineTags": [
+        "physics"
+      ],
+      "capabilityTags": [
+        "one-dimensional-collision",
+        "momentum-conservation",
+        "coefficient-of-restitution",
+        "kinetic-energy-loss",
+        "collision-impulse"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "collisionLab"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "massA": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 10,
+            "default": 2
+          },
+          "massB": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 10,
+            "default": 1
+          },
+          "velocityA": {
+            "type": "number",
+            "minimum": -10,
+            "maximum": 10,
+            "default": 3
+          },
+          "velocityB": {
+            "type": "number",
+            "minimum": -10,
+            "maximum": 10,
+            "default": 0
+          },
+          "restitution": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 1
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.25
+          }
+        },
+        "required": [
+          "massA",
+          "massB",
+          "velocityA",
+          "velocityB",
+          "restitution",
+          "progress"
+        ],
+        "default": {
+          "massA": 2,
+          "massB": 1,
+          "velocityA": 3,
+          "velocityB": 0,
+          "restitution": 1,
+          "progress": 0.25
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「粘在一起／完全非弹性」设 restitution=0，「部分非弹性」用 0.5，「弹性」设为 1；比较碰撞类型时保留两车质量和初速度。",
+          "en": "For “stick together” or “perfectly inelastic,” set restitution to 0. Use 0.5 for partially inelastic and 1 for elastic. Keep both masses and initial velocities fixed when comparing collision types."
+        },
+        {
+          "zh-CN": "「B 静止」设 velocityB=0；「迎面相撞」取 velocityA>0、velocityB<0。",
+          "en": "For “B is at rest,” set velocityB to 0. For “head-on collision,” use a positive velocityA and a negative velocityB."
+        },
+        {
+          "zh-CN": "「再快一点」使 A 车速率增加 1 m/s 并保持方向（velocityA=0 时取 +1），|velocityA| 上限 10；「A 再重一点」使 massA 增加 0.5 kg，上限 10。",
+          "en": "For “a bit faster,” raise cart A's speed by 1 m/s while keeping its direction (use +1 when velocityA is 0), capping |velocityA| at 10 m/s. For “make A a bit heavier,” add 0.5 kg to massA and cap it at 10 kg."
+        },
+        {
+          "zh-CN": "「看碰撞前」设 progress=0.25；「看接触瞬间」设 progress=0.5，此时显示碰后速度。",
+          "en": "For “show the carts before the collision,” set progress to 0.25. For “show the moment of contact,” set progress to 0.5, which shows the outgoing velocities."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "斜碰或二维碰撞、摩擦或外力、转动或刚体自旋。",
+          "en": "Oblique or two-dimensional collisions, friction or external forces, and rotation or rigid-body spin."
+        },
+        {
+          "zh-CN": "爆炸、火箭变质量、碰撞持续时间或力随时间变化的冲量曲线。",
+          "en": "Explosions, variable-mass rockets, collision duration, and force–time curves for impulse."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "两辆小车相撞后会怎样？比较弹性和非弹性碰撞。",
+          "en": "What happens after two carts collide? Compare elastic and inelastic collisions."
+        },
+        {
+          "zh-CN": "演示一辆 2 kg 的小车撞上静止的 1 kg 小车并粘在一起。",
+          "en": "Show a perfectly inelastic collision between a moving 2 kg cart and a 1 kg cart at rest."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "碰撞",
+          "弹性碰撞",
+          "非弹性碰撞",
+          "完全非弹性碰撞",
+          "动量守恒",
+          "恢复系数",
+          "动能损失",
+          "小车碰撞",
+          "collision",
+          "elastic collision",
+          "inelastic collision",
+          "momentum conservation",
+          "coefficient of restitution"
+        ],
+        "concepts": [
+          "one-dimensional-collision",
+          "momentum-conservation",
+          "coefficient-of-restitution",
+          "kinetic-energy-loss",
+          "centre-of-mass-velocity",
+          "collision-impulse"
+        ],
+        "stages": [
+          "senior"
+        ],
+        "supports": [
+          "两辆小车迎面或追尾的一维瞬时碰撞",
+          "弹性、非弹性和完全非弹性碰撞",
+          "碰撞前后动量与动能对照",
+          "碰撞冲量与两车动量变化",
+          "质心匀速运动"
+        ],
+        "excludes": [
+          "二维斜碰",
+          "摩擦和外力",
+          "刚体转动",
+          "爆炸和变质量",
+          "力随时间变化的冲量曲线"
+        ],
+        "referenceIds": []
+      }
+    },
+    {
+      "componentId": "astronomy.kepler-orbit",
+      "version": 1,
+      "name": {
+        "zh-CN": "开普勒轨道实验室",
+        "en": "Kepler orbit lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "单个天体的二维椭圆轨道、面积定律与周期定律",
+        "en": "One body's 2-D elliptical orbit, the equal-area law, and the period law"
+      },
+      "teachingPurpose": {
+        "zh-CN": "观察椭圆焦点和切向速度，用比角动量守恒解释等时扫掠，并比较半长轴和中心质量对周期的影响。",
+        "en": "Observe the foci and tangential velocity, use conservation of specific angular momentum to explain equal-time sweeps, and compare the effects of semi-major axis and central mass on period."
+      },
+      "primaryAction": "simulate",
+      "disciplineTags": [
+        "astronomy",
+        "physics"
+      ],
+      "capabilityTags": [
+        "kepler-laws",
+        "elliptical-orbits",
+        "equal-area-sweeps",
+        "angular-momentum-conservation",
+        "orbital-period-scaling"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "keplerOrbit"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "semiMajorAxis": {
+            "type": "number",
+            "minimum": 0.3,
+            "maximum": 40,
+            "default": 1
+          },
+          "eccentricity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.9,
+            "default": 0.5
+          },
+          "centralMass": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10,
+            "default": 1
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.1
+          },
+          "sweepInterval": {
+            "type": "number",
+            "minimum": 0.02,
+            "maximum": 0.25,
+            "default": 0.1
+          },
+          "focus": {
+            "type": "string",
+            "enum": [
+              "shape",
+              "areas",
+              "period"
+            ],
+            "default": "areas"
+          }
+        },
+        "required": [
+          "semiMajorAxis",
+          "eccentricity",
+          "centralMass",
+          "progress",
+          "sweepInterval",
+          "focus"
+        ],
+        "default": {
+          "semiMajorAxis": 1,
+          "eccentricity": 0.5,
+          "centralMass": 1,
+          "progress": 0.1,
+          "sweepInterval": 0.1,
+          "focus": "areas"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "更扁一点：eccentricity 加 0.1，最多 0.9；更圆一点：减 0.1，最少 0。",
+          "en": "For a more elongated ellipse, add 0.1 to eccentricity up to 0.9. For a more circular orbit, subtract 0.1 down to 0."
+        },
+        {
+          "zh-CN": "像火星或木星：分别取 semiMajorAxis 为 1.524 或 5.203 AU；只调整半长轴时保留偏心率和中心质量。",
+          "en": "Use a semiMajorAxis of 1.524 AU for Mars or 5.203 AU for Jupiter. Keep eccentricity and central mass when changing only the semi-major axis."
+        },
+        {
+          "zh-CN": "中心天体质量加倍：centralMass 乘 2，最多 10。",
+          "en": "To double the central body's mass, multiply centralMass by 2 and cap it at 10."
+        },
+        {
+          "zh-CN": "正圆：设 eccentricity 为 0；和地球一样圆：只将 eccentricity 设为约 0.017。",
+          "en": "Set eccentricity to 0 for a perfect circle. For an orbit as circular as Earth's, change only eccentricity to about 0.017."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "本组件只演示单个天体的一条二维椭圆轨道；三维或多行星的太阳系模拟器不在范围内。",
+          "en": "This component shows one two-dimensional elliptical orbit of a single body; 3-D or multi-planet solar-system simulators are out of scope."
+        },
+        {
+          "zh-CN": "多体摄动、偏心率不小于 1 的抛物线或双曲线、轨道转移机动、特定日期的星历或实际位置、相对论近日点进动。",
+          "en": "Use another model for n-body perturbations, parabolic or hyperbolic paths with e ≥ 1, orbital transfer maneuvers, date-specific ephemerides or positions, and relativistic precession."
+        },
+        {
+          "zh-CN": "天然卫星的盈亏变化应使用 astronomy.moon-phases。",
+          "en": "Use astronomy.moon-phases for lunar phases."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "为什么行星在近日点跑得更快？演示开普勒第二定律。",
+          "en": "Why does a planet move faster near perihelion? Show me Kepler's second law."
+        },
+        {
+          "zh-CN": "画一条偏心率为 0.7 的轨道，把它的周期和地球的比一比。",
+          "en": "Show an orbit with eccentricity 0.7 and compare its period with Earth's."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "开普勒定律",
+          "开普勒第二定律",
+          "开普勒第三定律",
+          "面积定律",
+          "周期定律",
+          "椭圆轨道",
+          "近日点",
+          "远日点",
+          "Kepler's laws",
+          "elliptical orbit",
+          "equal areas",
+          "orbital period",
+          "perihelion",
+          "aphelion"
+        ],
+        "concepts": [
+          "kepler-laws",
+          "ellipse-foci",
+          "orbital-eccentricity",
+          "areal-velocity",
+          "specific-angular-momentum",
+          "orbital-period-scaling"
+        ],
+        "stages": [
+          "senior",
+          "university"
+        ],
+        "supports": [
+          "椭圆的两个焦点",
+          "切向速度、比角动量守恒与等时扫掠",
+          "八颗行星的周期双对数比较"
+        ],
+        "excludes": [
+          "三维或多行星太阳系模拟器",
+          "多体摄动",
+          "非束缚轨道与轨道转移",
+          "指定日期的星历与位置",
+          "相对论近日点进动"
+        ],
+        "referenceIds": []
+      }
+    },
+    {
+      "componentId": "cs.gradient-descent",
+      "version": 1,
+      "name": {
+        "zh-CN": "梯度下降实验室",
+        "en": "Gradient descent lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "二维损失曲面上的梯度下降、学习率与动量",
+        "en": "Gradient descent, learning rate and momentum on two-parameter loss surfaces"
+      },
+      "teachingPurpose": {
+        "zh-CN": "比较重球动量如何改变学习率的稳定上界，区分逐渐减弱的来回跨越与持续振荡，并观察起点如何影响双极小值曲面上的结果。",
+        "en": "Explore how heavy-ball momentum changes the stable learning-rate limit, distinguish shrinking zig-zags from sustained oscillation, and see how the start affects which minimum is reached."
+      },
+      "primaryAction": "adjust",
+      "disciplineTags": [
+        "computer-science",
+        "mathematics"
+      ],
+      "capabilityTags": [
+        "gradient-descent",
+        "learning-rate",
+        "heavy-ball-momentum",
+        "loss-landscape"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "gradientDescent"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "surface": {
+            "type": "string",
+            "enum": [
+              "bowl",
+              "narrow-valley",
+              "two-minima"
+            ],
+            "default": "narrow-valley"
+          },
+          "learningRate": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1.2,
+            "default": 0.15
+          },
+          "momentum": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.95,
+            "default": 0
+          },
+          "startX": {
+            "type": "number",
+            "minimum": -3,
+            "maximum": 3,
+            "default": -2.5
+          },
+          "startY": {
+            "type": "number",
+            "minimum": -3,
+            "maximum": 3,
+            "default": 1.5
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 30
+          }
+        },
+        "required": [
+          "surface",
+          "learningRate",
+          "momentum",
+          "startX",
+          "startY",
+          "steps"
+        ],
+        "default": {
+          "surface": "narrow-valley",
+          "learningRate": 0.15,
+          "momentum": 0,
+          "startX": -2.5,
+          "startY": 1.5,
+          "steps": 30
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「学习率大一点」将 learningRate 加倍，上限 1.2。「小一点」将 learningRate 减半，下限 0.01。",
+          "en": "For “a higher learning rate,” double learningRate up to 1.2. For “a lower learning rate,” halve it down to 0.01."
+        },
+        {
+          "zh-CN": "「加动量」设 momentum=0.9。「关闭动量」设 momentum=0。",
+          "en": "For “add momentum,” set momentum to 0.9. For “turn momentum off,” set it to 0."
+        },
+        {
+          "zh-CN": "「从另一边出发」将 startX 取相反数，仍在 [−3, 3] 内。「换损失曲面」只修改 surface，保留学习率和动量。",
+          "en": "For “start on the other side,” negate startX, which stays within [−3, 3]. When switching surfaces, change only surface and keep the learning rate and momentum."
+        },
+        {
+          "zh-CN": "学习率稳定上界随 β 变化，为 2(1 + β)/L。双极小值曲面上的上界只适用于所选极小点附近。",
+          "en": "The stable learning-rate limit changes with β and equals 2(1 + β)/L. On the two-minima surface, this limit only applies near the selected minimum."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "超出本组件范围的请求包括随机或小批量梯度噪声、Adam 或 RMSProp 等自适应优化器、基于数据训练真实神经网络、超过两个参数、约束优化和牛顿法。",
+          "en": "Use another approach for stochastic or mini-batch gradient noise, adaptive optimizers such as Adam or RMSProp, training a real neural network on data, more than two parameters, constrained optimization or Newton’s method."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "学习率太大为什么会发散？用梯度下降演示一下。",
+          "en": "Can you show why gradient descent diverges when the learning rate is too high?"
+        },
+        {
+          "zh-CN": "在狭长谷里把动量设为 0.9，比较学习率 0.37 和 0.39 的走势。",
+          "en": "Set momentum to 0.9 in the narrow valley and compare what happens at learning rates 0.37 and 0.39."
+        },
+        {
+          "zh-CN": "从两个谷的不同侧出发，会落到同一个最小值吗？",
+          "en": "If I start on opposite sides of the two valleys, will I reach the same minimum?"
+        }
+      ],
+      "search": {
+        "aliases": [
+          "梯度下降",
+          "学习率",
+          "损失函数",
+          "损失曲面",
+          "动量法",
+          "局部最小值",
+          "全局最小值",
+          "收敛与发散",
+          "gradient descent",
+          "learning rate",
+          "loss surface",
+          "momentum optimizer",
+          "local minimum",
+          "divergence"
+        ],
+        "concepts": [
+          "gradient-descent",
+          "learning-rate",
+          "heavy-ball-momentum",
+          "local-and-global-minima",
+          "convergence"
+        ],
+        "stages": [
+          "senior",
+          "university"
+        ],
+        "supports": [
+          "二维解析损失的全批量梯度下降",
+          "重球动量与学习率稳定上界",
+          "迭代轨迹、线性与对数损失图、持续振荡",
+          "双极小值曲面的起点比较与局部稳定性"
+        ],
+        "excludes": [
+          "随机或小批量梯度噪声",
+          "Adam 或 RMSProp 等自适应优化器",
+          "真实神经网络训练",
+          "超过两个参数",
+          "约束优化",
+          "牛顿法"
+        ],
+        "referenceIds": []
+      }
+    },
+    {
+      "componentId": "cs.binary-search-tree",
+      "version": 1,
+      "name": {
+        "zh-CN": "二叉搜索树",
+        "en": "Binary search tree"
+      },
+      "catalogDescription": {
+        "zh-CN": "逐步插入与查找键、树高与遍历顺序",
+        "en": "Step through key insertion and lookup, tree height, and traversal order"
+      },
+      "teachingPurpose": {
+        "zh-CN": "逐次比较并沿左或右子树插入与查找。观察相等后跳过重复键，以及未命中时走到的空分支。对比升序和中位键优先插入的树高，理解按前序重插能重建原树、按中序重插会退化成链。",
+        "en": "Follow comparisons into the left or right subtree during insertion and lookup. See how an equality comparison leads to skipping a duplicate, and where an unsuccessful lookup reaches an empty branch. Compare tree heights from ascending and median-first insertions, then see why reinserting in pre-order rebuilds the original tree and reinserting in in-order creates a chain."
+      },
+      "primaryAction": "construct",
+      "disciplineTags": [
+        "computer-science"
+      ],
+      "capabilityTags": [
+        "binary-search-tree",
+        "tree-insertion",
+        "tree-search",
+        "tree-height",
+        "tree-traversal"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "binarySearchTree"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 15,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99
+            },
+            "default": [
+              50,
+              30,
+              70,
+              20,
+              40,
+              60,
+              80
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "insert",
+              "search"
+            ],
+            "default": "insert"
+          },
+          "searchKey": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99,
+            "default": 60
+          },
+          "traversal": {
+            "type": "string",
+            "enum": [
+              "none",
+              "inorder",
+              "preorder",
+              "postorder"
+            ],
+            "default": "inorder"
+          }
+        },
+        "required": [
+          "values",
+          "operation",
+          "searchKey",
+          "traversal"
+        ],
+        "default": {
+          "values": [
+            50,
+            30,
+            70,
+            20,
+            40,
+            60,
+            80
+          ],
+          "operation": "insert",
+          "searchKey": 60,
+          "traversal": "inorder"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「再插入一个 X」在 values 末尾追加一个键，最多 15 项，满 15 项就维持原序列。X 必须是 1–99 的整数。允许追加已存在的键，演示先比较相等再跳过。若当前在查找模式，切换到 insert。",
+          "en": "For “insert another X,” append one key to values. Keep the current sequence when it already has 15 entries. X must be an integer from 1 to 99. Existing keys can be appended so the trace shows an equality comparison followed by skipping the duplicate. Switch to insert if currently in search mode."
+        },
+        {
+          "zh-CN": "「按从小到大插入」去重并将 values 改为升序。「改成平衡插入顺序」去重后递归先放中位键，偶数项取较小中位键。两者均使用 insert。",
+          "en": "For “insert from smallest to largest,” remove duplicates and put values in ascending order. For “use a balanced insertion order,” remove duplicates and recursively place the median first, using the lower median for even counts. Use insert in both cases."
+        },
+        {
+          "zh-CN": "「查找 X」设 operation=search、searchKey=X。「查大一点的键 / 查小一点的键」令 searchKey 加 / 减 1，并限制在 [1,99]，同时设 operation=search。",
+          "en": "For “find X,” set operation=search and searchKey=X. For “try a slightly larger or smaller key,” add or subtract 1 from searchKey, clamp it to [1,99], and set operation=search."
+        },
+        {
+          "zh-CN": "「看中序 / 前序遍历」只设 traversal=inorder / preorder，保留 values。「按中序重新插入」按从小到大插入处理。",
+          "en": "For “show in-order or pre-order traversal,” set traversal to inorder or preorder and keep values. For “reinsert in in-order traversal order,” use ascending insertion."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "适用范围之外：删除节点、AVL 或红黑树的自平衡旋转、B 树、堆及优先队列、非整数键（含字符串）和保留重复键的策略。",
+          "en": "Outside this component's scope are deletion, AVL or red-black balancing rotations, B-trees, heaps and priority queues, non-integer keys including strings, and policies that store duplicate keys."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "演示二叉搜索树依次插入 50、30、70、20、40。",
+          "en": "Show a binary search tree inserting 50, 30, 70, 20, and 40 in that order."
+        },
+        {
+          "zh-CN": "为什么按升序插入会让二叉搜索树查找变慢？",
+          "en": "Why does inserting keys in ascending order make a binary search tree slow?"
+        },
+        {
+          "zh-CN": "帮我沿二叉搜索树查找 65，看看在哪个节点之后走到空分支。",
+          "en": "Look up 65 in the binary search tree and show which node leads to an empty branch."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "二叉搜索树",
+          "二叉查找树",
+          "BST",
+          "binary search tree",
+          "插入节点",
+          "树的高度",
+          "中序遍历",
+          "前序遍历",
+          "后序遍历",
+          "in-order traversal",
+          "tree height",
+          "退化成链表",
+          "degenerate tree"
+        ],
+        "concepts": [
+          "binary-search-tree",
+          "tree-insertion",
+          "tree-search",
+          "tree-height",
+          "in-order-traversal",
+          "median-first-insertion"
+        ],
+        "stages": [
+          "senior",
+          "university"
+        ],
+        "supports": [
+          "逐次比较及左右分支",
+          "插入顺序影响树高",
+          "单路径查找及未命中的空分支",
+          "中序、前序和后序遍历及重插后的树形",
+          "重复键的相等比较与跳过"
+        ],
+        "excludes": [
+          "删除节点",
+          "AVL 或红黑树的自平衡旋转",
+          "B 树",
+          "堆及优先队列",
+          "非整数键",
+          "保留重复键"
+        ],
+        "referenceIds": []
+      }
+    },
+    {
+      "componentId": "chem.molecular-orbitals",
+      "version": 1,
+      "name": {
+        "zh-CN": "分子轨道能级图",
+        "en": "Molecular orbital diagram"
+      },
+      "catalogDescription": {
+        "zh-CN": "同核双原子分子轨道、电子填充、键级与磁性",
+        "en": "Homonuclear diatomic molecular orbitals, electron filling, bond order and magnetism"
+      },
+      "teachingPurpose": {
+        "zh-CN": "区分 H₂ 至 Ne₂ 及其离子的总电子数与价电子数，比较前线能级、键级、磁性与可旋转的轨道节面。",
+        "en": "Distinguish total and valence electron counts for H₂ through Ne₂ and their ions, and compare frontier levels, bond order, magnetism, and nodal planes in a rotatable orbital view."
+      },
+      "primaryAction": "explore-spatial",
+      "disciplineTags": [
+        "chemistry"
+      ],
+      "capabilityTags": [
+        "molecular-orbitals",
+        "electron-filling",
+        "bond-order",
+        "paramagnetism",
+        "nodal-planes"
+      ],
+      "implementation": {
+        "status": "implemented",
+        "rendererKey": "molecularOrbitals"
+      },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "molecule": {
+            "type": "string",
+            "enum": [
+              "H2",
+              "He2",
+              "Li2",
+              "Be2",
+              "B2",
+              "C2",
+              "N2",
+              "O2",
+              "F2",
+              "Ne2"
+            ],
+            "default": "O2"
+          },
+          "charge": {
+            "type": "integer",
+            "minimum": -2,
+            "maximum": 2,
+            "default": 0
+          },
+          "selectedOrbital": {
+            "type": "string",
+            "enum": [
+              "sigma-s",
+              "sigma-star-s",
+              "pi-p",
+              "pi-star-p",
+              "sigma-p",
+              "sigma-star-p"
+            ],
+            "default": "pi-star-p"
+          }
+        },
+        "required": [
+          "molecule",
+          "charge",
+          "selectedOrbital"
+        ],
+        "default": {
+          "molecule": "O2",
+          "charge": 0,
+          "selectedOrbital": "pi-star-p"
+        }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「加一个电子」将 charge 减 1，最低为 −2；「变成负离子」在 charge ≥ 0 时设 charge=−1，已是负离子则保持。",
+          "en": "For ‘add an electron’, decrease charge by 1, clamping at −2. For ‘make it a negative ion’, set charge to −1 when charge ≥ 0 and keep it when already negative."
+        },
+        {
+          "zh-CN": "「失去一个电子」将 charge 加 1，最高为 +2。",
+          "en": "For ‘remove an electron’, increase charge by 1, clamping at +2."
+        },
+        {
+          "zh-CN": "「看反键 π 轨道」只设 selectedOrbital=pi-star-p；「看中性 O₂ 的 SOMO」设 molecule=O2、charge=0、selectedOrbital=pi-star-p。",
+          "en": "For ‘show the antibonding π orbital’, only set selectedOrbital to pi-star-p. For ‘show the SOMO of neutral O₂’, set molecule to O2, charge to 0, and selectedOrbital to pi-star-p."
+        },
+        {
+          "zh-CN": "「换成氮气」设 molecule=N2，保留现有 charge（中性为 0）；明确要求中性时设 charge=0。",
+          "en": "For ‘switch to nitrogen’, set molecule to N2 and preserve the current charge (0 for neutral). Set charge to 0 when the learner explicitly asks for the neutral molecule."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "异核双原子分子（CO、NO、HF）、多原子或苯的休克尔轨道、过渡金属 d 轨道成键。",
+          "en": "Heteronuclear diatomics (CO, NO, HF), polyatomic or benzene Hückel orbitals, and transition-metal d-orbital bonding."
+        },
+        {
+          "zh-CN": "定量轨道能量、计算电子密度和光电子能谱。",
+          "en": "Quantitative orbital energies, calculated electron densities, and photoelectron spectra."
+        },
+        {
+          "zh-CN": "轨道杂化及 VSEPR 构型；VSEPR 构型使用 chem.molecular-geometry。",
+          "en": "Orbital hybridization and VSEPR structure; use chem.molecular-geometry for VSEPR structure."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "为什么液氧会被磁铁吸引？在 O₂ 的分子轨道能级图上指出未成对电子。",
+          "en": "Why is liquid oxygen attracted to a magnet? Show the unpaired electrons on the O₂ molecular orbital diagram."
+        },
+        {
+          "zh-CN": "用分子轨道比较 N₂ 和 N₂⁺ 的键级。",
+          "en": "Compare the bond order of N₂ and N₂⁺ using molecular orbitals."
+        },
+        {
+          "zh-CN": "旋转反键 π 轨道，看看相位在哪两个节面上改变。",
+          "en": "Rotate the antibonding π orbital to see the two nodal planes across which its phase changes."
+        }
+      ],
+      "search": {
+        "aliases": [
+          "分子轨道",
+          "分子轨道理论",
+          "成键轨道",
+          "反键轨道",
+          "键级",
+          "顺磁性",
+          "抗磁性",
+          "氧气顺磁性",
+          "MO diagram",
+          "molecular orbital",
+          "bonding orbital",
+          "antibonding orbital",
+          "bond order",
+          "paramagnetism"
+        ],
+        "concepts": [
+          "molecular-orbitals",
+          "electron-filling",
+          "hunds-rule",
+          "frontier-orbitals",
+          "bond-order",
+          "paramagnetism",
+          "orbital-phase",
+          "nodal-planes"
+        ],
+        "stages": [
+          "senior",
+          "university"
+        ],
+        "supports": [
+          "同核双原子 H₂ 至 Ne₂ 及 ±1、±2 离子的定性 LCAO",
+          "总电子数、价电子数与 KK 核心电子",
+          "σ2p 与 π2p 能级交换",
+          "HOMO、SOMO、LUMO 能级",
+          "键级和未成对电子",
+          "可旋转的相位与节面示意"
+        ],
+        "excludes": [
+          "异核双原子及多原子轨道",
+          "定量轨道能量及电子密度",
+          "轨道杂化",
+          "过渡金属 d 轨道成键",
+          "光电子能谱"
+        ],
+        "referenceIds": []
       }
     }
   ]

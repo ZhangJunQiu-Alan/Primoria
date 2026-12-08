@@ -1,0 +1,84 @@
+{
+  "components": [
+    {
+      "componentId": "physics.collision-lab",
+      "version": 1,
+      "name": {
+        "zh-CN": "一维碰撞实验室",
+        "en": "One-dimensional collision lab"
+      },
+      "catalogDescription": {
+        "zh-CN": "两车一维碰撞：动量守恒、动能损失与恢复系数",
+        "en": "One-dimensional cart collisions, momentum conservation, kinetic energy loss, and restitution"
+      },
+      "teachingPurpose": {
+        "zh-CN": "比较两辆小车迎面或追尾碰撞前后的速度、动量和动能，将冲量与动量变化对应，观察恢复系数如何改变动能向内能的转化。",
+        "en": "Compare velocities, momentum, and kinetic energy before and after head-on or catch-up collisions, relate impulse to momentum change, and observe how restitution controls energy conversion."
+      },
+      "primaryAction": "simulate",
+      "disciplineTags": ["physics"],
+      "capabilityTags": ["one-dimensional-collision", "momentum-conservation", "coefficient-of-restitution", "kinetic-energy-loss", "collision-impulse"],
+      "implementation": { "status": "implemented", "rendererKey": "collisionLab" },
+      "configSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "massA": { "type": "number", "minimum": 0.5, "maximum": 10, "default": 2 },
+          "massB": { "type": "number", "minimum": 0.5, "maximum": 10, "default": 1 },
+          "velocityA": { "type": "number", "minimum": -10, "maximum": 10, "default": 3 },
+          "velocityB": { "type": "number", "minimum": -10, "maximum": 10, "default": 0 },
+          "restitution": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+          "progress": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.25 }
+        },
+        "required": ["massA", "massB", "velocityA", "velocityB", "restitution", "progress"],
+        "default": { "massA": 2, "massB": 1, "velocityA": 3, "velocityB": 0, "restitution": 1, "progress": 0.25 }
+      },
+      "patchHints": [
+        {
+          "zh-CN": "「粘在一起／完全非弹性」设 restitution=0，「部分非弹性」用 0.5，「弹性」设为 1；比较碰撞类型时保留两车质量和初速度。",
+          "en": "For “stick together” or “perfectly inelastic,” set restitution to 0. Use 0.5 for partially inelastic and 1 for elastic. Keep both masses and initial velocities fixed when comparing collision types."
+        },
+        {
+          "zh-CN": "「B 静止」设 velocityB=0；「迎面相撞」取 velocityA>0、velocityB<0。",
+          "en": "For “B is at rest,” set velocityB to 0. For “head-on collision,” use a positive velocityA and a negative velocityB."
+        },
+        {
+          "zh-CN": "「再快一点」使 A 车速率增加 1 m/s 并保持方向（velocityA=0 时取 +1），|velocityA| 上限 10；「A 再重一点」使 massA 增加 0.5 kg，上限 10。",
+          "en": "For “a bit faster,” raise cart A's speed by 1 m/s while keeping its direction (use +1 when velocityA is 0), capping |velocityA| at 10 m/s. For “make A a bit heavier,” add 0.5 kg to massA and cap it at 10 kg."
+        },
+        {
+          "zh-CN": "「看碰撞前」设 progress=0.25；「看接触瞬间」设 progress=0.5，此时显示碰后速度。",
+          "en": "For “show the carts before the collision,” set progress to 0.25. For “show the moment of contact,” set progress to 0.5, which shows the outgoing velocities."
+        }
+      ],
+      "fallbackConditions": [
+        {
+          "zh-CN": "斜碰或二维碰撞、摩擦或外力、转动或刚体自旋。",
+          "en": "Oblique or two-dimensional collisions, friction or external forces, and rotation or rigid-body spin."
+        },
+        {
+          "zh-CN": "爆炸、火箭变质量、碰撞持续时间或力随时间变化的冲量曲线。",
+          "en": "Explosions, variable-mass rockets, collision duration, and force–time curves for impulse."
+        }
+      ],
+      "examplePrompts": [
+        {
+          "zh-CN": "两辆小车相撞后会怎样？比较弹性和非弹性碰撞。",
+          "en": "What happens after two carts collide? Compare elastic and inelastic collisions."
+        },
+        {
+          "zh-CN": "演示一辆 2 kg 的小车撞上静止的 1 kg 小车并粘在一起。",
+          "en": "Show a perfectly inelastic collision between a moving 2 kg cart and a 1 kg cart at rest."
+        }
+      ],
+      "search": {
+        "aliases": ["碰撞", "弹性碰撞", "非弹性碰撞", "完全非弹性碰撞", "动量守恒", "恢复系数", "动能损失", "小车碰撞", "collision", "elastic collision", "inelastic collision", "momentum conservation", "coefficient of restitution"],
+        "concepts": ["one-dimensional-collision", "momentum-conservation", "coefficient-of-restitution", "kinetic-energy-loss", "centre-of-mass-velocity", "collision-impulse"],
+        "stages": ["senior"],
+        "supports": ["两辆小车迎面或追尾的一维瞬时碰撞", "弹性、非弹性和完全非弹性碰撞", "碰撞前后动量与动能对照", "碰撞冲量与两车动量变化", "质心匀速运动"],
+        "excludes": ["二维斜碰", "摩擦和外力", "刚体转动", "爆炸和变质量", "力随时间变化的冲量曲线"],
+        "referenceIds": []
+      }
+    }
+  ]
+}

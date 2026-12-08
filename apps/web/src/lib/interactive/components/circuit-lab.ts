@@ -19,7 +19,7 @@ export function computeCircuit(config: CircuitLabConfig) {
 }
 
 export const circuitLabComponent: ImplementedComponent = {
-  implemented: true, componentId: "physics.circuit-lab", name: "串并联电路实验室", catalogDescription: "欧姆定律、串并联分流分压、电功率和开关",
+  implemented: true, componentId: "physics.circuit-lab", name: "串并联电路实验室", catalogDescription: "两个电阻固定串联或并联的欧姆定律与分压分流，不能自由接线",
   configSchema: CircuitLabConfigSchema, patchSchema: CircuitLabPatchSchema,
   schemaDoc: `physics.circuit-lab config：voltage 电源[0,24]V 默认6；resistance1/resistance2 各[1,1000]Ω 默认100/200；topology=series|parallel 默认series；switchClosed 默认true；showCurrent 默认true。理想直流电源、导线和电阻，不模拟电池内阻、电容或短路。`,
   patchHints: "串联电流相同且电压相加；并联电压相同且总电流为支路之和。开关断开时没有电流，避免将断路误当成零电阻。",

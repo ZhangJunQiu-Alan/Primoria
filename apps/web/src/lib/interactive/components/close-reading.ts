@@ -77,7 +77,7 @@ export const closeReadingComponent: ImplementedComponent = {
   implemented: true,
   componentId: "literature.close-reading",
   name: "文本细读",
-  catalogDescription: "引用短文本证据并解释措辞、意象、句法、结构或声音效果",
+  catalogDescription: "细读任意短诗或短文：引用原句，标注措辞、意象、句法与效果",
   configSchema: CloseReadingConfigSchema,
   patchSchema: CloseReadingPatchSchema,
   schemaDoc: `literature.close-reading 的 config 字段(全部字段都有默认值,只写有把握的字段):

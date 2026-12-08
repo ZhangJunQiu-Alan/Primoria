@@ -48,5 +48,10 @@ export const INTERACTIVE_COMPONENT_VERSIONS = {
   "math.parabola-intersections": 1,
   "physics.wire-resistance": 1,
   "physics.closed-circuit": 1,
-  "chinese.poetry-imagery": 1
+  "chinese.poetry-imagery": 1,
+  "physics.collision-lab": 1,
+  "astronomy.kepler-orbit": 1,
+  "cs.gradient-descent": 1,
+  "cs.binary-search-tree": 1,
+  "chem.molecular-orbitals": 1
 };

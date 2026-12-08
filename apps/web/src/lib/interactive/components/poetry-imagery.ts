@@ -73,7 +73,7 @@ export function gradePoetryClassification(poemId: PoetryImageryConfig["poemId"],
 }
 
 export const poetryImageryComponent: ImplementedComponent = {
-  implemented: true, componentId: "chinese.poetry-imagery", name: "诗词意象与文本证据", catalogDescription: "秋思、登鹳雀楼、静夜思的诗景、证据、意象归类与词语补全",
+  implemented: true, componentId: "chinese.poetry-imagery", name: "诗词意象与文本证据", catalogDescription: "仅限内置的秋思、登鹳雀楼、静夜思三首：诗景、意象归类与补全",
   configSchema: PoetryImageryConfigSchema, patchSchema: PoetryImageryPatchSchema,
   schemaDoc: "chinese.poetry-imagery config：poemId=autumn-thoughts|stork-tower|quiet-night默认autumn-thoughts；view=scene|evidence|classify|complete默认scene；focus=imagery|structure|emotion默认imagery；showTranslation默认true。内置三首公版古诗曲及独立解读，以原句、观察、表达效果的证据链学习意象。选词、练习答案和题号留在本地临时状态。无音频朗读或AI生成图片；绘景为解释性示意，不是真实地理复原。",
   patchHints: "天净沙·秋思→autumn-thoughts，登鹳雀楼→stork-tower，静夜思→quiet-night。补全/归类练习不改写原文。只支持这三首内置文本，其他诗文用文本细读或其他可信渲染器；不能虚构朗读能力。",
