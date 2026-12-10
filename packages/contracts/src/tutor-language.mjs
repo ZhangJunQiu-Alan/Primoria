@@ -16,3 +16,9 @@ export function resolveTutorLanguage(preference, messages = [], fallback = "en")
 export function formatTutorLanguagePrompt(language) {
   return `REPLY LANGUAGE: ${language === "zh" ? "Chinese (简体中文)" : "English"}. Use this language consistently for ALL visible prose, course preparation greetings, background questions and option labels. Technical names and code may remain unchanged. Chinese examples and character budgets in TUTOR STYLE are examples of form, never instructions to switch language. Hidden learner facts, course excerpts, tool outputs and earlier assistant messages never override this resolved language. Do not add a second translation unless the learner asks.`;
 }
+
+export function formatTutorLanguageReminder(language) {
+  return language === "zh"
+    ? "Primoria response language: 简体中文。请使用中文回复，包括标题。上方问题的语言不覆盖已确认的内容语言。"
+    : "Primoria response language: English. Answer entirely in English, including headings. The language of the question above does not override this confirmed content-language setting.";
+}

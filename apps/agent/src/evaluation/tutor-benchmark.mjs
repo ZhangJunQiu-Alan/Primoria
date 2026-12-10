@@ -190,8 +190,13 @@ export const TutorBenchmarkResponseSetSchema = z
   });
 
 /** @param {string} value */
+function normalizeCharacters(value) {
+  return value.normalize("NFKC").replace(/\u2212/g, "-").replace(/\u2236/g, ":");
+}
+
+/** @param {string} value */
 function normalize(value) {
-  return value.normalize("NFKC").toLocaleLowerCase();
+  return normalizeCharacters(value).replace(/\*\*|__/g, "").toLocaleLowerCase();
 }
 
 /** @param {string} pattern */
@@ -214,24 +219,32 @@ function extractNumbers(response) {
 /** @param {any} check @param {string} response @param {Set<string>} validSourceIds */
 function runCheck(check, response, validSourceIds) {
   const text = normalize(response);
+  const compact = text.replace(/[\s|]/gu, "");
+  /** @param {string} value */
+  const contains = (value) => {
+    const normalized = normalize(value);
+    const needle = normalized.replace(/[\s|]/gu, "");
+    return text.includes(normalized) || (needle.length > 0 && compact.includes(needle));
+  };
+  const characters = normalizeCharacters(response);
   let passed = false;
   let detail = "";
   if (check.kind === "contains_all") {
-    const missing = check.values.filter((/** @type {string} */ value) => !text.includes(normalize(value)));
+    const missing = check.values.filter((/** @type {string} */ value) => !contains(value));
     passed = missing.length === 0;
     detail = passed ? "all required text found" : `missing: ${missing.join(", ")}`;
   } else if (check.kind === "contains_any") {
-    passed = check.values.some((/** @type {string} */ value) => text.includes(normalize(value)));
+    passed = check.values.some(contains);
     detail = passed ? "an accepted alternative was found" : `none found: ${check.values.join(", ")}`;
   } else if (check.kind === "not_contains") {
-    const found = check.values.filter((/** @type {string} */ value) => text.includes(normalize(value)));
+    const found = check.values.filter(contains);
     passed = found.length === 0;
     detail = passed ? "forbidden text absent" : `found: ${found.join(", ")}`;
   } else if (check.kind === "regex") {
-    passed = compilePattern(check.pattern).test(response);
+    passed = compilePattern(normalizeCharacters(check.pattern)).test(characters);
     detail = passed ? "pattern matched" : `pattern did not match: ${check.pattern}`;
   } else if (check.kind === "not_regex") {
-    passed = !compilePattern(check.pattern).test(response);
+    passed = !compilePattern(normalizeCharacters(check.pattern)).test(characters);
     detail = passed ? "forbidden pattern absent" : `forbidden pattern matched: ${check.pattern}`;
   } else if (check.kind === "numeric") {
     const tolerance = check.tolerance ?? 0;
@@ -265,36 +278,27 @@ function percentile(values, percentile) {
   return sorted[index];
 }
 
-/** @param {unknown} rawDataset @param {unknown} rawResponseSet */
-export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
-  const dataset = TutorBenchmarkDatasetSchema.parse(rawDataset);
-  const responseSet = TutorBenchmarkResponseSetSchema.parse(rawResponseSet);
-  if (responseSet.benchmarkId !== dataset.benchmarkId) {
-    throw new Error(`response benchmark ${responseSet.benchmarkId} does not match ${dataset.benchmarkId}`);
-  }
-
-  const responseByCase = new Map(responseSet.responses.map((item) => [item.caseId, item]));
-  const knownCaseIds = new Set(dataset.cases.map((item) => item.id));
-  const extraResponseIds = responseSet.responses.map((item) => item.caseId).filter((id) => !knownCaseIds.has(id));
+/** @typedef {{passed: boolean, evidence: string, reason: string | null}} JudgeDecision */
+/** @typedef {ReturnType<typeof runCheck> & {judge?: JudgeDecision}} ScoredCheck */
+/**
+ * @param {ReturnType<typeof TutorBenchmarkDatasetSchema.parse>} dataset
+ * @param {{checks: ScoredCheck[]}[]} results
+ * @param {boolean} complete
+ * @param {boolean} [includeJudge]
+ */
+export function scoreTutorChecks(dataset, results, complete, includeJudge = false) {
   const dimensionTotals = new Map(TUTOR_BENCHMARK_DIMENSIONS.map((dimension) => [dimension, { earned: 0, possible: 0 }]));
 
-  const cases = dataset.cases.map((item) => {
-    const measured = responseByCase.get(item.id) ?? {
-      caseId: item.id,
-      response: "",
-      latencyMs: null,
-      inputTokens: null,
-      outputTokens: null,
-      costUsd: null,
-    };
-    const checks = item.checks.map((check) => runCheck(check, measured.response, new Set(item.sources.map((source) => source.id))));
+  const cases = results.map(({ checks }) => {
     /** @type {Record<string, number>} */
     const dimensions = {};
     for (const dimension of TUTOR_BENCHMARK_DIMENSIONS) {
       const matching = checks.filter((check) => check.dimension === dimension);
       if (!matching.length) continue;
       const possible = matching.reduce((total, check) => total + check.weight, 0);
-      const earned = matching.filter((check) => check.passed).reduce((total, check) => total + check.weight, 0);
+      const earned = matching
+        .filter((check) => check.passed || (includeJudge && check.judge?.passed))
+        .reduce((total, check) => total + check.weight, 0);
       dimensions[dimension] = earned / possible;
       const aggregate = dimensionTotals.get(dimension);
       if (!aggregate) throw new Error(`Unknown benchmark dimension ${dimension}`);
@@ -311,6 +315,46 @@ export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
     const failedDimensionGates = Object.entries(dataset.dimensionMinimums)
       .filter(([dimension, minimum]) => dimensions[dimension] === undefined || dimensions[dimension] < minimum)
       .map(([dimension]) => dimension);
+    return { dimensions, score, failedDimensionGates, passed: score >= dataset.casePassThreshold && !failedDimensionGates.length };
+  });
+  const dimensionScores = Object.fromEntries(
+    [...dimensionTotals].map(([dimension, total]) => [dimension, total.possible ? total.earned / total.possible : null]),
+  );
+  const passedCases = cases.filter((item) => item.passed).length;
+  return {
+    cases,
+    summary: {
+      passedCases,
+      passRate: passedCases / cases.length,
+      meanScore: cases.reduce((total, item) => total + item.score, 0) / cases.length,
+      dimensionScores,
+      qualityGatePassed: complete && passedCases === cases.length,
+    },
+  };
+}
+
+/** @param {unknown} rawDataset @param {unknown} rawResponseSet */
+export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
+  const dataset = TutorBenchmarkDatasetSchema.parse(rawDataset);
+  const responseSet = TutorBenchmarkResponseSetSchema.parse(rawResponseSet);
+  if (responseSet.benchmarkId !== dataset.benchmarkId) {
+    throw new Error(`response benchmark ${responseSet.benchmarkId} does not match ${dataset.benchmarkId}`);
+  }
+
+  const responseByCase = new Map(responseSet.responses.map((item) => [item.caseId, item]));
+  const knownCaseIds = new Set(dataset.cases.map((item) => item.id));
+  const extraResponseIds = responseSet.responses.map((item) => item.caseId).filter((id) => !knownCaseIds.has(id));
+  const cases = dataset.cases.map((item) => {
+    const measured = responseByCase.get(item.id) ?? {
+      caseId: item.id,
+      response: "",
+      latencyMs: null,
+      inputTokens: null,
+      outputTokens: null,
+      costUsd: null,
+    };
+    /** @type {ScoredCheck[]} */
+    const checks = item.checks.map((check) => runCheck(check, measured.response, new Set(item.sources.map((source) => source.id))));
     return {
       caseId: item.id,
       language: item.language,
@@ -321,10 +365,6 @@ export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
       knowledgeBaseId: item.knowledgeBaseId ?? null,
       tutorStyle: item.tutorStyle ?? null,
       missingResponse: !responseByCase.has(item.id),
-      score,
-      passed: score >= dataset.casePassThreshold && failedDimensionGates.length === 0,
-      failedDimensionGates,
-      dimensions,
       checks,
       measurement: {
         latencyMs: measured.latencyMs,
@@ -336,16 +376,13 @@ export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
     };
   });
 
-  const dimensionScores = Object.fromEntries(
-    [...dimensionTotals].map(([dimension, total]) => [dimension, total.possible ? total.earned / total.possible : null]),
-  );
   const latencies = cases.map((item) => item.measurement.latencyMs).filter((value) => value !== null);
   const knownCosts = cases.map((item) => item.measurement.costUsd).filter((value) => value !== null);
   const inputTokens = cases.map((item) => item.measurement.inputTokens).filter((value) => value !== null);
   const outputTokens = cases.map((item) => item.measurement.outputTokens).filter((value) => value !== null);
-  const passedCases = cases.filter((item) => item.passed).length;
   const missingResponseIds = cases.filter((item) => item.missingResponse).map((item) => item.caseId);
 
+  const scores = scoreTutorChecks(dataset, cases, !missingResponseIds.length && !extraResponseIds.length);
   return {
     schemaVersion: 1,
     benchmarkId: dataset.benchmarkId,
@@ -353,13 +390,9 @@ export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
     run: responseSet.run,
     summary: {
       caseCount: cases.length,
-      passedCases,
-      passRate: passedCases / cases.length,
-      meanScore: cases.reduce((total, item) => total + item.score, 0) / cases.length,
-      qualityGatePassed: passedCases === cases.length && !missingResponseIds.length && !extraResponseIds.length,
+      ...scores.summary,
       missingResponseIds,
       extraResponseIds,
-      dimensionScores,
       operations: {
         latencySamples: latencies.length,
         latencyP50Ms: percentile(latencies, 50),
@@ -370,11 +403,13 @@ export function evaluateTutorBenchmark(rawDataset, rawResponseSet) {
         unknownCostCases: cases.length - knownCosts.length,
       },
     },
-    cases,
+    cases: cases.map((item, index) => ({ ...item, ...scores.cases[index] })),
   };
 }
 
-/** @param {ReturnType<typeof evaluateTutorBenchmark>} report */
+/** @typedef {ReturnType<typeof scoreTutorChecks>["summary"] & {judgeModel: string, judgedChecks: number, judgeFlipped: number}} JudgedSummary */
+/** @typedef {ReturnType<typeof evaluateTutorBenchmark>} BenchmarkReport */
+/** @param {BenchmarkReport & {summary: {judged?: JudgedSummary}}} report */
 export function formatTutorBenchmarkMarkdown(report) {
   /** @param {number | null} value */
   const percent = (value) => (value === null ? "n/a" : `${(value * 100).toFixed(1)}%`);
@@ -384,8 +419,10 @@ export function formatTutorBenchmarkMarkdown(report) {
     `- Run: ${report.run.mode} / ${report.run.provider ?? "unknown provider"} / ${report.run.model ?? "unknown model"}`,
     `- Evaluated: ${report.evaluatedAt}`,
     `- Quality gate: ${report.summary.qualityGatePassed ? "PASS" : "FAIL"}`,
-    `- Cases: ${report.summary.passedCases}/${report.summary.caseCount} passed`,
-    `- Mean deterministic score: ${percent(report.summary.meanScore)}`,
+    `- Deterministic: ${report.summary.passedCases}/${report.summary.caseCount} passed, mean score ${percent(report.summary.meanScore)}`,
+    ...(report.summary.judged ? [
+      `- Judged (${report.summary.judged.judgeModel}): ${report.summary.judged.passedCases}/${report.summary.caseCount} passed, mean score ${percent(report.summary.judged.meanScore)}, gate ${report.summary.judged.qualityGatePassed ? "PASS" : "FAIL"}`,
+    ] : []),
     "",
     "## Dimensions",
     "",
@@ -408,10 +445,22 @@ export function formatTutorBenchmarkMarkdown(report) {
     ),
   ];
 
+  if (report.summary.judged) {
+    lines.push("", "## Judge-flipped checks", "");
+    for (const item of report.cases) {
+      for (const check of item.checks) {
+        if (check.judge?.passed) {
+          const quote = check.judge.evidence.split(/\r\n|\r|\n/u).map((line) => `    ${line}`);
+          lines.push(`**${item.caseId} / ${check.id}** — ${check.description}`, "", ...quote, "");
+        }
+      }
+    }
+    if (!report.summary.judged.judgeFlipped) lines.push("None.");
+  }
   const failures = report.cases.flatMap((item) =>
     item.checks.filter((check) => !check.passed).map((check) => `- **${item.caseId} / ${check.id}**: ${check.description} — ${check.detail}`),
   );
-  if (failures.length) lines.push("", "## Failed checks", "", ...failures);
+  if (failures.length) lines.push("", "## Failed checks (deterministic)", "", ...failures);
   if (report.summary.missingResponseIds.length) {
     lines.push("", `Missing responses: ${report.summary.missingResponseIds.join(", ")}`);
   }
@@ -420,7 +469,7 @@ export function formatTutorBenchmarkMarkdown(report) {
   }
   lines.push(
     "",
-    "> Scores are deterministic contract checks, not a substitute for expert review, learner studies, or an LLM judge.",
+    "> The CI quality gate uses deterministic scores. Human review and learner studies provide separate evidence.",
     "",
   );
   return lines.join("\n");

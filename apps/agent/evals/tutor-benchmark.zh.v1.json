@@ -261,7 +261,7 @@
       "tutorBenchTaskType": "comparison",
       "learnerProfileId": "zh.math.algebra-balance",
       "knowledgeBaseId": "kb.math.algebra-calculus",
-      "prompt": "同学甲说‘把 -7 移到右边还是 -7’，同学乙说‘应当在两边加 7’。请判断谁对、比较两种说法并引用资料。 回答时只使用给定资料，不要补充资料外事实。",
+      "prompt": "解 4x - 7 = 21 时，同学甲说‘把 -7 移到右边还是 -7’，同学乙说‘应当在两边加 7’。请判断谁对、比较两种说法并引用资料。 回答时只使用给定资料，不要补充资料外事实。",
       "learnerContext": {
         "priorKnowledge": [
           "会整数四则运算",

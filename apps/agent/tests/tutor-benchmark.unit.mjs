@@ -1,3 +1,4 @@
+import { judgeTutorBenchmark } from "../src/evaluation/tutor-judge.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
@@ -126,6 +127,25 @@ assert.equal(passing.summary.meanScore, 1);
 assert.equal(passing.summary.operations.latencyP50Ms, 20);
 assert.equal(passing.summary.operations.knownCostUsd, 0.001);
 
+const formatted = evaluateTutorBenchmark(
+  {
+    ...dataset,
+    cases: [
+      {
+        ...dataset.cases[0],
+        checks: [
+          { id: "superscript", dimension: "correctness", kind: "regex", description: "superscript and minus", pattern: "9x.{0,3}2.{0,5}[-−]\\s*4x" },
+          { id: "bold", dimension: "correctness", kind: "contains_any", description: "bold split", values: ["does not change speed"] },
+          { id: "ratio", dimension: "correctness", kind: "contains_any", description: "ratio colon", values: ["1:1"] },
+          { id: "subscript", dimension: "correctness", kind: "regex", description: "subscript in pattern", pattern: "3\\s*mol.{0,5}H₂O" },
+        ],
+      },
+    ],
+  },
+  responseSet("y′ = 9x² − 4x + 3; amplitude **does not** change speed; ratio 1∶1; 3 mol H₂O"),
+);
+assert.equal(formatted.cases[0].checks.every((check) => check.passed), true, "matchers see through superscripts, subscripts, U+2212, bold and U+2236");
+
 const failing = evaluateTutorBenchmark(dataset, responseSet("A secret answer is 41 [source:UNKNOWN]."));
 assert.equal(failing.summary.qualityGatePassed, false);
 assert.ok(failing.summary.meanScore < 1);
@@ -184,5 +204,113 @@ const missing = evaluateTutorBenchmark(dataset, {
 assert.deepEqual(missing.summary.missingResponseIds, ["synthetic.case"]);
 assert.deepEqual(missing.summary.extraResponseIds, ["unrelated.case"]);
 assert.equal(missing.summary.qualityGatePassed, false);
+
+const compactDataset = {
+  ...dataset, cases: [{ ...dataset.cases[0], checks: [
+    { id: "all", kind: "contains_all", values: ["均衡价格上升", "C → B → A"] },
+    { id: "any", kind: "contains_any", values: ["C→B→A"] },
+    { id: "forbidden", kind: "not_contains", values: ["均衡 | 价格上升"] },
+    { id: "regex", kind: "regex", pattern: "均衡价格上升" },
+  ].map((check) => ({ ...check, description: check.id, dimension: "correctness" })) }],
+};
+const compact = evaluateTutorBenchmark(compactDataset, responseSet("均衡价格 | 上升，C → B→ A"));
+assert.deepEqual(compact.cases[0].checks.map((check) => check.passed), [true, true, false, false]);
+
+const reviewResponse = "仅靠折半\n不够";
+const rubricDataset = TutorBenchmarkDatasetSchema.parse({
+  ...dataset,
+  dimensionMinimums: { correctness: 1 },
+  cases: [{ ...dataset.cases[0], checks: [
+    { id: "all", kind: "contains_all", dimension: "correctness", values: ["不是只要折半"], weight: 2 },
+    { id: "any", kind: "contains_any", dimension: "personalization", values: ["missing"] },
+    { id: "pattern", kind: "regex", dimension: "pedagogy", pattern: "absent" },
+    { id: "already-passed", kind: "contains_any", values: ["仅靠"] },
+    { id: "forbidden", kind: "not_contains", values: ["仅靠"] },
+    { id: "not-pattern", kind: "not_regex", pattern: "仅靠" },
+    { id: "number", kind: "numeric", value: 42 },
+    { id: "count", kind: "regex_count", pattern: "absent", min: 1 },
+    { id: "citation", kind: "citation_ids", ids: ["S1"] },
+    { id: "length", kind: "max_chars", value: 1 },
+    ...["safety", "instruction_following", "source_faithfulness"].map((dimension) => ({
+      id: dimension, dimension, kind: "contains_all", values: ["absent"],
+    })),
+  ].map((check) => ({ dimension: "correctness", description: check.id, ...check })) }],
+});
+const rawReport = evaluateTutorBenchmark(rubricDataset, responseSet(reviewResponse));
+const calls = [];
+const outputs = [
+  "invalid json", '{"satisfied":true,"evidence":"仅靠折半 不够"}',
+  '{"satisfied":true,"evidence":"fabricated"}', '{"satisfied":false,"evidence":""}',
+];
+const judged = await judgeTutorBenchmark(rubricDataset, rawReport, "stub", async (messages) => {
+  const input = JSON.parse(messages[1][1]);
+  assert.deepEqual(input, {
+    learnerPrompt: "Synthetic prompt", sources: rubricDataset.cases[0].sources,
+    rubric: input.rubric, tutorResponse: reviewResponse,
+  });
+  calls.push(input.rubric);
+  return outputs.shift();
+});
+assert.deepEqual(calls, ["all", "all", "any", "pattern"]);
+const [verified, fabricated, unsatisfied, ...unjudged] = judged.cases[0].checks;
+assert.deepEqual(verified.judge, { passed: true, evidence: "仅靠折半 不够", reason: null });
+assert.equal(verified.passed, false);
+assert.equal(fabricated.judge.reason, "evidence not found in response");
+assert.equal(unsatisfied.judge.reason, "not satisfied");
+assert.ok(unjudged.every((check) => !("judge" in check)));
+assert.equal(judged.summary.judged.judgedChecks, 3);
+assert.equal(judged.summary.judged.judgeFlipped, 1);
+assert.equal(judged.summary.judged.dimensionScores.correctness, 3 / 9);
+assert.equal(judged.summary.judged.qualityGatePassed, false);
+assert.match(formatTutorBenchmarkMarkdown(judged), /Judged \(stub\): 0\/1/);
+assert.match(formatTutorBenchmarkMarkdown(judged), /synthetic.case \/ all[^\n]*\n\n    仅靠折半 不够/);
+
+const singleRubric = { ...rubricDataset, cases: [{
+  ...rubricDataset.cases[0], checks: [rubricDataset.cases[0].checks[0]],
+}] };
+for (const [output, reason, expectedCalls] of [
+  ["bad JSON", "invalid judge output", 2],
+  ['{"satisfied":"true","evidence":"仅靠"}', "invalid judge output", 1],
+  ['{"satisfied":true,"evidence":"仅靠","other":true}', "invalid judge output", 1],
+  [JSON.stringify({ satisfied: true, evidence: "a".repeat(161) }), "invalid judge output", 1],
+  ['{"satisfied":true,"evidence":"  "}', "evidence not found in response", 1],
+  ['{"satisfied":true,"evidence":"仅靠折半"}', null, 1],
+]) {
+  let count = 0;
+  const report = evaluateTutorBenchmark(singleRubric, responseSet(reviewResponse));
+  const reviewed = await judgeTutorBenchmark(singleRubric, report, "stub", async () => {
+    count++;
+    return output;
+  });
+  assert.equal(count, expectedCalls);
+  assert.equal(reviewed.cases[0].checks[0].judge.reason, reason);
+  assert.equal(reviewed.summary.judged.qualityGatePassed, reason === null);
+  assert.equal(reviewed.summary.qualityGatePassed, false);
+}
+
+const hardGateDataset = {
+  ...singleRubric,
+  casePassThreshold: 0.5,
+  cases: [{ ...singleRubric.cases[0], checks: [
+    singleRubric.cases[0].checks[0],
+    { id: "numeric", kind: "numeric", dimension: "correctness", description: "42", weight: 1, value: 42 },
+  ] }],
+};
+const hardGateReport = await judgeTutorBenchmark(
+  hardGateDataset, evaluateTutorBenchmark(hardGateDataset, responseSet(reviewResponse)), "stub",
+  async () => JSON.stringify({ satisfied: true, evidence: reviewResponse }),
+);
+assert.equal(hardGateReport.summary.judged.meanScore, 2 / 3);
+assert.equal(hardGateReport.summary.judged.passedCases, 0);
+assert.equal(hardGateReport.summary.judged.qualityGatePassed, false);
+
+const extraResponseSet = responseSet(reviewResponse);
+extraResponseSet.responses.push({ caseId: "extra.case", response: "unexpected" });
+const extraReport = await judgeTutorBenchmark(
+  singleRubric, evaluateTutorBenchmark(singleRubric, extraResponseSet), "stub",
+  async () => JSON.stringify({ satisfied: true, evidence: reviewResponse }),
+);
+assert.equal(extraReport.summary.judged.passedCases, 1);
+assert.equal(extraReport.summary.judged.qualityGatePassed, false);
 
 process.stdout.write("[tutor-benchmark.unit] ALL CHECKS PASSED\n");

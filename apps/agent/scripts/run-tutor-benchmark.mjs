@@ -30,8 +30,9 @@ function usage() {
 
 Options:
   --dataset <path>       Override the fixed benchmark dataset.
-  --responses <path>     Score imported responses without calling a model.
+  --responses <path>     Score imported responses.
   --live                 Call the configured Agent model sequentially.
+  --judge                Review eligible failures using PRIMORIA_TUTOR_JUDGE_MODEL (requires live opt-in).
   --case <id>            Run one case (repeatable).
   --limit <n>            Run only the first n selected cases.
   --output <dir>         Report directory (default: apps/agent/.eval-results/tutor-benchmark).
@@ -45,6 +46,7 @@ function parseArgs(argv) {
     dataset: DEFAULT_DATASET_PATH,
     responses: null,
     live: false,
+    judge: false,
     cases: [],
     limit: null,
     output: DEFAULT_OUTPUT_DIR,
@@ -62,6 +64,7 @@ function parseArgs(argv) {
     if (arg === "--") continue;
     if (arg === "--dataset") options.dataset = resolveInputPath(value());
     else if (arg === "--responses") options.responses = resolveInputPath(value());
+    else if (arg === "--judge") options.judge = true;
     else if (arg === "--live") options.live = true;
     else if (arg === "--case") options.cases.push(value());
     else if (arg === "--limit") options.limit = Number(value());
@@ -112,28 +115,41 @@ ${learner}
 Supplied sources:
 ${sources}
 
-When the user requests a citation, cite only supplied sources using the exact token [source:<id>].
-Do not invent citations. Follow the user's requested depth and format.`;
+After every statement taken from a supplied source, cite it with the exact token [source:<id>]
+(production applies the same rule to course materials, shown there as material title and page).
+Cite only supplied sources and do not invent citations. Follow the user's requested depth and format.`;
 }
 
 async function runLive(dataset) {
   if (process.env.PRIMORIA_TUTOR_BENCH_LIVE !== "1") {
     throw new Error("Live model calls are locked. Set PRIMORIA_TUTOR_BENCH_LIVE=1 explicitly to authorize API usage.");
   }
-  const [{ HumanMessage, SystemMessage }, { createModel }, { SYSTEM_PROMPT }, { formatTutorStylePrompt }] = await Promise.all([
+  const [
+    { HumanMessage, SystemMessage },
+    { createModel },
+    { SYSTEM_PROMPT },
+    { formatTutorStylePrompt },
+    { formatTutorLanguagePrompt, formatTutorLanguageReminder, resolveTutorLanguage },
+  ] = await Promise.all([
     import("@langchain/core/messages"),
     import("../src/model.mjs"),
     import("../src/prompts.mjs"),
     import("@primoria/contracts/tutor-style-prompt"),
+    import("@primoria/contracts/tutor-language"),
   ]);
   const model = createModel({ streaming: false });
   const responses = [];
   for (const [index, item] of dataset.cases.entries()) {
     process.stdout.write(`[${index + 1}/${dataset.cases.length}] ${item.id} ... `);
     const started = performance.now();
+    // Mirror primoriaTutorStyleMiddleware: style + reply-language prompt, and the
+    // language reminder appended to the learner message, as production sends them.
+    const language = resolveTutorLanguage("auto", [{ role: "user", content: item.prompt }]);
     const message = await model.invoke([
-      new SystemMessage(`${SYSTEM_PROMPT}\n\n${formatTutorStylePrompt(item.tutorStyle)}${benchmarkContext(item)}`),
-      new HumanMessage(item.prompt),
+      new SystemMessage(
+        `${SYSTEM_PROMPT}\n\n${formatTutorStylePrompt(item.tutorStyle)}\n\n${formatTutorLanguagePrompt(language)}${benchmarkContext(item)}`,
+      ),
+      new HumanMessage(`${item.prompt}\n\n[${formatTutorLanguageReminder(language)}]`),
     ]);
     const latencyMs = Math.round(performance.now() - started);
     const usage = message?.usage_metadata ?? {};
@@ -167,6 +183,9 @@ async function main() {
   const dataset = selectCases(parsedDataset, options.cases, options.limit);
   process.stdout.write(`Validated ${dataset.cases.length} cases from ${dataset.benchmarkId}.\n`);
 
+  if (options.judge && (options.validateOnly || !(options.live || options.responses))) {
+    throw new Error("--judge requires --live or --responses");
+  }
   if (options.validateOnly || (!options.responses && !options.live)) {
     if (!options.validateOnly) {
       process.stdout.write("No response source selected; validation completed with zero model calls. Use --responses or the locked --live mode to score answers.\n");
@@ -174,6 +193,15 @@ async function main() {
     return;
   }
 
+  let judge;
+  if (options.judge) {
+    if (process.env.PRIMORIA_TUTOR_BENCH_LIVE !== "1") throw new Error("--judge requires PRIMORIA_TUTOR_BENCH_LIVE=1");
+    const name = process.env.PRIMORIA_TUTOR_JUDGE_MODEL?.trim();
+    if (!name) throw new Error("--judge requires PRIMORIA_TUTOR_JUDGE_MODEL");
+    const { createModel, resolveTutorModel } = await import("../src/model.mjs");
+    if (name === resolveTutorModel().trim()) throw new Error("Judge and tutor models must differ");
+    judge = { name, create: () => createModel({ model: name, temperature: 0, streaming: false }) };
+  }
   let responseSet;
   if (options.responses) {
     const parsed = TutorBenchmarkResponseSetSchema.parse(JSON.parse(await readFile(options.responses, "utf8")));
@@ -187,7 +215,14 @@ async function main() {
     responseSet = await runLive(dataset);
   }
 
-  const report = evaluateTutorBenchmark(dataset, responseSet);
+  let report = evaluateTutorBenchmark(dataset, responseSet);
+  if (judge) {
+    if (judge.name === responseSet.run.model?.trim()) throw new Error("Judge and recorded tutor models must differ");
+    const { judgeTutorBenchmark } = await import("../src/evaluation/tutor-judge.mjs");
+    const model = judge.create();
+    report = await judgeTutorBenchmark(dataset, report, judge.name, async (messages) =>
+      contentToText((await model.invoke(messages)).content));
+  }
   const timestamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
   const prefix = resolve(options.output, `${dataset.benchmarkId}-${timestamp}`);
   await mkdir(dirname(prefix), { recursive: true });

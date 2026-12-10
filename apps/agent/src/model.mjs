@@ -56,8 +56,15 @@ function usageLogCallbacks(source) {
   ];
 }
 
+export function resolveTutorModel() {
+  const provider = process.env.AI_PROVIDER || "openai-compatible";
+  return process.env.AI_MODEL_TUTOR?.trim() ||
+    (provider === "anthropic-compatible" ? process.env.ANTHROPIC_MODEL : process.env.OPENAI_MODEL) ||
+    (provider === "anthropic-compatible" ? "claude-3-5-sonnet-latest" : "gpt-5.4");
+}
+
 /**
- * @param {{ streaming?: boolean }} [options]
+ * @param {{ streaming?: boolean, model?: string, temperature?: number }} [options]
  */
 export function createModel(options = {}) {
   const provider = process.env.AI_PROVIDER || "openai-compatible";
@@ -66,10 +73,7 @@ export function createModel(options = {}) {
     provider === "anthropic-compatible" ? process.env.ANTHROPIC_BASE_URL : process.env.OPENAI_BASE_URL;
   const apiKey =
     provider === "anthropic-compatible" ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY;
-  const model =
-    process.env.AI_MODEL_TUTOR?.trim() ||
-    (provider === "anthropic-compatible" ? process.env.ANTHROPIC_MODEL : process.env.OPENAI_MODEL) ||
-    (provider === "anthropic-compatible" ? "claude-3-5-sonnet-latest" : "gpt-5.4");
+  const model = options.model ?? resolveTutorModel();
   if (!apiKey) throw new Error(`Missing ${provider === "anthropic-compatible" ? "ANTHROPIC" : "OPENAI"}_API_KEY`);
 
   if (provider === "anthropic-compatible") {
@@ -77,7 +81,7 @@ export function createModel(options = {}) {
       model,
       apiKey,
       anthropicApiUrl: baseUrl?.replace(/\/$/, ""),
-      temperature: 0.2,
+      temperature: options.temperature ?? 0.2,
       maxTokens: streaming ? 24000 : 4096,
       streaming,
       callbacks: usageLogCallbacks("tutor-agent"),
@@ -92,7 +96,7 @@ export function createModel(options = {}) {
   return new ChatOpenAI({
     model,
     apiKey,
-    temperature: 0.2,
+    temperature: options.temperature ?? 0.2,
     maxTokens: 24000,
     streaming,
     // DeepSeek defaults to thinking mode; the tutor runs without it for latency

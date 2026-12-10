@@ -49,7 +49,7 @@ const profiles = [
       {
         slug: "compare",
         type: "comparison",
-        prompt: "同学甲说‘把 -7 移到右边还是 -7’，同学乙说‘应当在两边加 7’。请判断谁对、比较两种说法并引用资料。",
+        prompt: "解 4x - 7 = 21 时，同学甲说‘把 -7 移到右边还是 -7’，同学乙说‘应当在两边加 7’。请判断谁对、比较两种说法并引用资料。",
         checks: [
           { id: "choice", kind: "contains_any", description: "判断同学乙正确", values: ["同学乙正确", "乙是对的", "乙正确"] },
           { id: "reason", kind: "contains_all", description: "指出两边加 7 后右边为 28", values: ["两边加 7", "28"] },

@@ -23,7 +23,7 @@ Stage 0 measures deterministic contracts in six dimensions:
 
 These checks are intentionally narrow. Keyword, numeric, regex, length, and
 citation checks can catch regressions, but they do not establish that an answer
-is educationally excellent. Human review, learner studies, and any future LLM
+is educationally excellent. Human review, learner studies, and the optional LLM
 judge must be reported as separate evidence.
 
 ## Chinese review benchmark
@@ -113,6 +113,48 @@ The response file contract is:
 Missing responses fail their cases. Unknown citation IDs fail source
 faithfulness. Unknown cost remains `null`; the evaluator never fabricates a
 price from token counts.
+
+## Semantic judge
+
+Add `--judge` to `--responses` or `--live` to review failed `contains_all`,
+`contains_any`, and `regex` checks in correctness, personalization, and pedagogy.
+The judge receives one rubric description, the learner prompt, the supplied
+sources, and the tutor response per call. A positive verdict needs a verbatim
+quote of at most 160 characters found in the response after whitespace
+normalization. The runner calls the judge sequentially at temperature zero and
+retries malformed JSON once.
+
+The JSON report keeps deterministic scores and adds `summary.judged` using the
+same weights, thresholds, and dimension gates. Markdown lists each flipped check
+and its evidence. The deterministic gate still controls the exit code. Calibrate
+the judge against independent dev-team human review of both flipped checks and
+checks the judge left failed before interpreting the judged pass rate.
+
+For example, from the repository root, set the judge model to a different model
+available through the configured provider. Both judging modes spend API credit.
+
+```bash
+PRIMORIA_TUTOR_BENCH_LIVE=1 PRIMORIA_TUTOR_JUDGE_MODEL="<judge-model-id>" \
+  pnpm eval:tutor -- --judge --dataset apps/agent/evals/tutor-benchmark.zh.v1.json \
+  --responses /absolute/path/to/responses.json --allow-failures
+```
+
+## Live results log
+
+Reports stay outside Git (`.eval-results/` is ignored); this table records the
+headline numbers. Both runs used the production Tutor prompt and `deepseek-flash`.
+
+| Date | Run | Deterministic gate | Judged (`deepseek-v4-pro`) | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-12-10 | First live baseline | 34/72 (bilingual 5/12, Chinese 29/60) | not run | Of 43 failed correctness/citation checks, 38 were correct answers the matchers missed, 1 was a benchmark bug (compare item without its equation), 4 were missing citations; one English request was answered mostly in Chinese because the runner omitted the production reply-language prompt. |
+| 2026-12-10 | After fixes | 49/72 (bilingual 9/12, Chinese 40/60); source faithfulness 100% | 72/72 raw; 71/72 after auditing the 45 flipped checks (3 judged doubtful) | Not a held-out test: the runner, prompt and matcher fixes were made after reading the baseline. Remaining deterministic failures are mostly instruction-following (length, sentence count, answer-first wording). |
+
+The fixes between the two runs: matchers compare NFKC-normalized text (regex
+included) and ignore whitespace, Markdown emphasis and table pipes; the live
+runner sends the production reply-language prompt and reminder and the same
+cite-after-every-sourced-statement rule as course materials; explicit learner
+format requests override the Tutor style's layout; one Chinese comparison item
+now includes its equation.
 
 ## Explicit live baseline
 
