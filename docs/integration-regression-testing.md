@@ -691,7 +691,6 @@ capabilities are not frozen and have no verified mappings. Full-chain model
 usage correlation remains incomplete. These results do not approve deployment,
 publication, source authorization, or previously guarded release gates.
 
-Current detail: [Agent A validation](archive/visualization-2026-10/visualization-agent-a-validation.md).
 Stable logs, checksums and captured result links:
 `artifacts/visualization-acceptance/platform-baseline-20261022/verification.json`.
 

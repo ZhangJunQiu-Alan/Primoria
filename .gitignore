@@ -40,7 +40,7 @@ test-results/
 /artifacts/
 
 # Third-party reference-site inventory and observation evidence (private; see
-# docs/visualization-reference-inventory.md)
+# docs/交互组件规范.md)
 .private/
 
 # Local Supabase CLI connection cache

@@ -8,9 +8,8 @@ planner's own choices.
 
 `decideNextStep` decides *which concept* a learner meets next. Nothing decides
 *which teaching form* they meet it in, because nothing measures which form works.
-`docs/long-horizon-learning-principles.md` names this gap three times, and the P0
-acceptance target in `docs/issue-taxonomy-and-roadmap.md` closes on it: *later
-evidence proves whether the intervention helped*.
+`docs/long-horizon-learning-principles.md` names this gap three times: *later
+evidence should prove whether the intervention helped*.
 
 The tempting shortcut is to aggregate what the planner already does — count how
 concepts taught with an analogy score against concepts taught without one. That
@@ -132,6 +131,5 @@ gap it prints is not a significance claim.
 ## Related
 
 - `docs/long-horizon-learning-principles.md` — why method choice is the main line.
-- `docs/issue-taxonomy-and-roadmap.md` — P0: Close the Adaptive Decision Loop.
 - `docs/tutor-benchmark.md` — answer quality for the prompt-and-model layer, a
   separate concern from which teaching form helps.

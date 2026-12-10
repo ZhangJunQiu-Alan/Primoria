@@ -12,7 +12,7 @@ use the priority order below and verify behavior against the code.
 2. `README.md` for setup, operations, deployment, and the active architecture.
 3. `AGENTS.md` and `CLAUDE.md` for repository constraints used by coding agents.
 4. Current-state documents listed below.
-5. Dated reports and design references, which must not override current code.
+5. Dated records inside current documents, which must not override current code.
 
 ## Current product and architecture
 
@@ -31,10 +31,7 @@ use the priority order below and verify behavior against the code.
 ## Interactive visualization
 
 - [`交互组件规范.md`](交互组件规范.md) — canonical production component contract, routing flow, file boundaries, and acceptance gates.
-- [`visualization-full-coverage-execution.md`](visualization-full-coverage-execution.md) — reference-site coverage requirements, the October 2026 two-agent delivery, 20 real-model prompts, and a replay-only acceptance website; full-reference acceptance remains incomplete.
 - [`visualization-interface-contract.md`](visualization-interface-contract.md) — shared component, versioned course payload, reference inventory, and October 2026 batch handoff responsibilities.
-- [`visualization-reference-inventory.md`](visualization-reference-inventory.md) — reference-site inventory method, counts, and the private-material boundary (inventory and evidence stay out of the repository).
-- [`opengenerative-ui-adaptation.md`](opengenerative-ui-adaptation.md) — renderer patterns adopted by Primoria and remaining future ideas.
 
 ## Knowledge graph
 
@@ -49,7 +46,6 @@ use the priority order below and verify behavior against the code.
 - [`image-prewarm-handoff.md`](image-prewarm-handoff.md) — Codex built-in image generation runbook for standard English concept images: October 2026 Supabase import, current exporter limit, teaching-first review, provenance, verification, and rollback.
 - [`dependency-security.md`](dependency-security.md) — production audit policy, overrides, and accepted non-blocking findings.
 - [`integration-regression-testing.md`](integration-regression-testing.md) — approved critical-journey regression architecture, deterministic test data, CI layers, and release gates.
-- [`issue-taxonomy-and-roadmap.md`](issue-taxonomy-and-roadmap.md) — issue labels and current implementation slices.
 - [`tutor-benchmark.md`](tutor-benchmark.md) — Stage 0 Tutor answer-quality fixture, deterministic scoring contract, live-call lock, and report format.
 - [`teaching-method-experiment.md`](teaching-method-experiment.md) — randomized delivery-form assignment, the structural guards that keep it safe, and how to read the method-versus-outcome result.
 - [`Primoria中文TutorBench-v1-审阅稿.md`](Primoria中文TutorBench-v1-审阅稿.md) — 20 个中文学习者画像与 60 个来源约束任务的逐条人工审阅稿。
@@ -58,19 +54,6 @@ use the priority order below and verify behavior against the code.
 
 - [`vision/multi-agent-classroom.md`](vision/multi-agent-classroom.md) — unapproved multi-Agent, classroom, and marketplace direction plus decision gates.
 - [`vision/memory-and-goal-space.md`](vision/memory-and-goal-space.md) — unapproved Goal Space and additional memory-layer direction.
-
-## Archive
-
-- [`archive/design-research/craft-ui-reference-2026-07.md`](archive/design-research/craft-ui-reference-2026-07.md) — dated Craft visual research and screenshot evidence.
-- [`archive/design-research/angle-component-exploration-2026-07.html`](archive/design-research/angle-component-exploration-2026-07.html) — static angle-component exploration superseded by the production component.
-- [`archive/reviews/visualization-catalog-report-2026-07-15.md`](archive/reviews/visualization-catalog-report-2026-07-15.md) — delivery snapshot for the 19-component Catalog.
-- [`archive/reviews/visualization-catalog-admission-review-2026-07-15.md`](archive/reviews/visualization-catalog-admission-review-2026-07-15.md) — dated admission evidence and historical test counts.
-- [`archive/reviews/primoria-project-review-2026-07-17.html`](archive/reviews/primoria-project-review-2026-07-17.html) — dated repository review; its “current findings” are not current backlog authority.
-- [`archive/visualization-2026-10/`](archive/visualization-2026-10/) — dated two-Agent visualization build records (Agent A/B instructions, handoffs, 45-component platform validation, human acceptance checklist and 2026-10-23 approval). Logs they cite under `/tmp` were local and are not retained; acceptance bundles live outside Git (see `visualization-full-coverage-execution.md`).
-- [`archive/proposals/adaptive-learning-upgrade-proposal-2026-07-18.md`](archive/proposals/adaptive-learning-upgrade-proposal-2026-07-18.md) — unapproved Trace Forest, Solve-Check, protocol/auth, and package-boundary proposal.
-
-Archived material preserves design and review history. It must not be used as a
-runtime contract, current test baseline, or active roadmap.
 
 ## Maintenance rule
 
