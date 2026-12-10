@@ -244,9 +244,14 @@ const outputs = [
 ];
 const judged = await judgeTutorBenchmark(rubricDataset, rawReport, "stub", async (messages) => {
   const input = JSON.parse(messages[1][1]);
+  const rubric = rubricDataset.cases[0].checks.find((check) => check.id === input.rubric);
   assert.deepEqual(input, {
-    learnerPrompt: "Synthetic prompt", sources: rubricDataset.cases[0].sources,
-    rubric: input.rubric, tutorResponse: reviewResponse,
+    learnerPrompt: "Synthetic prompt",
+    learnerContext: rubricDataset.cases[0].learnerContext,
+    sources: rubricDataset.cases[0].sources,
+    rubric: input.rubric,
+    referenceWording: rubric.kind === "regex" ? rubric.pattern : rubric.values,
+    tutorResponse: reviewResponse,
   });
   calls.push(input.rubric);
   return outputs.shift();
