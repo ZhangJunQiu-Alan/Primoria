@@ -147,7 +147,7 @@ headline numbers. Both runs used the production Tutor prompt and `deepseek-flash
 | Date | Run | Deterministic gate | Judged (`deepseek-v4-pro`) | Notes |
 | --- | --- | --- | --- | --- |
 | 2026-12-10 | First live baseline | 34/72 (bilingual 5/12, Chinese 29/60) | not run | Of 43 failed correctness/citation checks, 38 were correct answers the matchers missed, 1 was a benchmark bug (compare item without its equation), 4 were missing citations; one English request was answered mostly in Chinese because the runner omitted the production reply-language prompt. |
-| 2026-12-10 | After fixes | 49/72 (bilingual 9/12, Chinese 40/60); source faithfulness 100% | 72/72 raw; 71/72 after auditing the 45 flipped checks (3 judged doubtful) | Not a held-out test: the runner, prompt and matcher fixes were made after reading the baseline. Remaining deterministic failures are mostly instruction-following (length, sentence count, answer-first wording). |
+| 2026-12-10 | After fixes | 49/72 (bilingual 9/12, Chinese 40/60); source faithfulness 100% | First judge: 72/72 raw, 7 of 45 flips judged invalid on audit (it did not see the learner context). Judge with learner context (`471d9d09`): 71/72 raw; 70/72 after removing the 6 flips that either of two independent audits (Claude, Gemini) rejected. It also rejected one correct answer (800/2600 = 0.08/0.26). | Not a held-out test: the runner, prompt and matcher fixes were made after reading the baseline. Remaining deterministic failures are mostly instruction-following (length, sentence count, answer-first wording). |
 
 The fixes between the two runs: matchers compare NFKC-normalized text (regex
 included) and ignore whitespace, Markdown emphasis and table pipes; the live
