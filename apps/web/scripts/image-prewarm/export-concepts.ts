@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { imageCacheKey, type ImageBrief } from "../../src/lib/ai/media/image-brief";
 import { getTopicGraph, listTopicGraphIds } from "../../src/lib/knowledge-graph/topic-graph";
@@ -7,6 +7,10 @@ async function main() {
 const root = resolve(__dirname, "../../../..");
 const directory = resolve(root, ".private/image-prewarm/en");
 await mkdir(directory, { recursive: true });
+const output = resolve(directory, "concepts.en.jsonl");
+if (!process.argv.includes("--force") && await access(output).then(() => true, () => false)) {
+  throw new Error(`${output} already exists; pass --force to overwrite the production record`);
+}
 const rows = [];
 const ids = new Set<string>();
 for (const graphId of listTopicGraphIds()) {
@@ -36,8 +40,8 @@ for (const graphId of listTopicGraphIds()) {
   }
   console.log(`${graphId}: ${count}`);
 }
-if (rows.length !== 1456 || ids.size !== 1456) throw new Error(`Expected 1456 concepts; got ${rows.length}`);
-await writeFile(resolve(directory, "concepts.en.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+if (rows.length === 0) throw new Error("No concepts found in the runtime graphs");
+await writeFile(output, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
 await writeFile(resolve(directory, "run.json"), JSON.stringify({
   language: "en", targetCount: rows.length, generationMethod: "built-in image_gen",
   visualReference: "candidates/cn_sh_bio_plasma_membrane_functions.v2.png",
@@ -47,4 +51,4 @@ await writeFile(resolve(directory, "run.json"), JSON.stringify({
 console.log(`Exported ${rows.length} unique concepts to ${directory}`);
 }
 
-main().catch(() => { console.error("Concept export failed; no cloud state was changed."); process.exitCode = 1; });
+main().catch((error) => { console.error(`Concept export failed; no cloud state was changed. ${error instanceof Error ? error.message : error}`); process.exitCode = 1; });
