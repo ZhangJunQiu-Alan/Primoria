@@ -5,7 +5,9 @@
 
 ## 0. 目标和边界
 
-**目标**：给 31 个库内知识图谱的全部 **1,456 个概念**，各生成一张英文标准配图，上传到 Supabase Storage，并在 `media_assets` 登记。之后任何课程用到这些概念时，直接命中缓存，不再现场出图。
+**2026 年 10 月批次目标**：给当时 31 个库内知识图谱的全部 **1,456 个概念**，各生成一张英文标准配图，上传到 Supabase Storage，并在 `media_assets` 登记。之后任何课程用到这些概念时，直接命中缓存，不再现场出图。
+
+**2026-12-10 状态**：当前 31 个运行时图谱共 1,460 个概念。首次导出脚本仍校验恰好 1,456 行及 1,456 个唯一概念，现会在写出清单前退出。当前云端覆盖未核实。第 5–9 节保留当时的脚本设计，仓库已有命令见第 13 节。
 
 **这次不做**：
 
@@ -16,7 +18,7 @@
 
 **必须遵守的仓库规则**（来自 `CLAUDE.md`）：
 
-- 课程图片是全局公共池：`owner_id` 一律为 `NULL`。图片描述里不能出现任何学习者信息。
+- 本次库内概念预热写入全局图片池，`owner_id` 为 `NULL`。`mat_*` 私有资料课程的课时图片归课程所有者。图片描述里不能出现任何学习者信息。
 - 不 commit、不 push、不部署，除非用户明确要求。
 - 新的 Web 测试写成 Vitest `tests/*.spec.ts`，不要新增自执行的 `*.unit.ts`。
 - 所有中间文件放在仓库根目录的 `.private/image-prewarm/`（已在 `.gitignore`）。密钥只放在 `.env.supabase` / `apps/web/.env.local` 或当前 shell，绝不写进仓库文件。
@@ -38,7 +40,7 @@ Storage 实际共 1,468 个对象、223,197,787 字节（包含此前 12 张非�
 全部图片行已使用 Storage，无 Base64 字节副本。本次未验证登录后的图片 HTTP 路由
 或真实课程生成全流程。Codex 复核不代表用户逐张确认。
 
-当前云端覆盖以 `.private/image-prewarm/en/cloud-import-state.json` 和
+2026-10-27 批次的云端覆盖记录见 `.private/image-prewarm/en/cloud-import-state.json` 和
 `import-runs/imported-assets-current.jsonl` 为准；最终报告为
 `.private/image-prewarm/en/SUPABASE-IMPORT-2026-10-27.md`，证据保存在
 `import-runs/reviewed-final-20261027/`。下方 2026-10-25 导入数字是历史记录。
@@ -59,7 +61,7 @@ Storage 实际共 1,468 个对象、223,197,787 字节（包含此前 12 张非�
 已实现的辅助脚本：
 
 ```bash
-# 仅首次导出；已有生产记录时不要覆盖 concepts.en.jsonl / run.json
+# 2026-10 首次导出命令；当前图谱触发行数校验，不会写出 concepts.en.jsonl / run.json
 pnpm --filter @primoria/web exec tsx scripts/image-prewarm/export-concepts.ts
 
 # 只读检查数据库列、图片存量及 Storage bucket
@@ -135,12 +137,12 @@ imageCacheKey(brief) = sha256({
 
 ## 3. 第 1 步：导出概念清单
 
-新建 `apps/web/scripts/image-prewarm/export-concepts.ts`：
+`apps/web/scripts/image-prewarm/export-concepts.ts` 的导出流程：
 
 - 用 `listTopicGraphIds()` + `getTopicGraph()`（`src/lib/knowledge-graph/topic-graph.ts`）遍历所有概念。
 - 每行输出 JSON：`conceptId, graphId, graphTitle, topicId, topicName, name, nameZh, visual, visualHint, cacheKey`。
 - `cacheKey` 用 `imageCacheKey({ conceptIds: [conceptId], language: "en", imageKind: "educational_illustration", learningGoal: "", prompt: "", alt: "", caption: "" })` 计算。
-- 写到 `.private/image-prewarm/concepts.en.jsonl`。
+- 写到 `.private/image-prewarm/en/concepts.en.jsonl`。
 
 另写一个只读查询：统计这些 `cacheKey` 在 `media_assets` 里已经存在多少（已存在的后面直接跳过）。
 
@@ -187,7 +189,7 @@ imageCacheKey(brief) = sha256({
 
 **验收**：
 
-- 1,456 条全部通过 schema 校验。
+- 本批清单的每条 brief 均通过 schema 校验（2026 年 10 月目标为 1,456 条）。
 - 随机抽 20 条打印出来给用户看。
 - `caption` 和 `alt` 都是英文且与实际画面一致；`prompt` 明确教学目标、关键结构关系和必要图中文字，不能含糊要求模型自行编造标注。
 - `alt` 描述实际对象、对比、箭头、代码值或图形关系；`caption` 解释应注意什么及原因，不能复制 `alt`，不能只把图内标题或通用概念名当作替代文字。正文与数字、公式间保留空格，正常的 `2x`、`CO2`、`IPv4` 等记号不拆开。
@@ -230,7 +232,7 @@ imageCacheKey(brief) = sha256({
 
 ## 8. 第 6 步：导入试点 【需用户确认：写线上 Storage 和数据库】
 
-新建 `apps/web/scripts/image-prewarm/import-images.ts`：
+2026 年 10 月方案拟建 `import-images.ts`，仓库未提供此命令。10 月 25 日批次使用上文记录的私有 `import-current.ts`。以下为拟议导入器的行为：
 
 - 默认 dry run，只打印"将导入 / 已存在跳过"的数量。加 `--apply` 才写入。
 - 对每个已通过审核的图调用：
@@ -246,7 +248,6 @@ await resolveImageAsset({
 ```
 
 - 返回 `reused: true` 的，说明这个概念已经有图（比如运行时 Gemini 先生成过），记为"跳过"，不要覆盖。
-- 运行方式：`node scripts/with-database-env.mjs runtime pnpm --filter @primoria/web exec tsx scripts/image-prewarm/import-images.ts --graph senior_secondary_biology [--apply]`。
 - 先确认 Storage 已配置：`isMediaStorageConfigured()` 为 false 时直接退出，避免把字节写进 Postgres。
 
 **验收**：
@@ -256,7 +257,7 @@ await resolveImageAsset({
 
 ## 9. 第 7 步：确认运行时真的命中
 
-新建 `apps/web/scripts/image-prewarm/verify-hits.ts`，只读：
+以下为 2026 年 10 月拟定的只读验证步骤；仓库未提供 `verify-hits.ts` 命令：
 
 1. 对试点的每个概念，用一个故意不同的 brief 算缓存键：`imageKind` 改成 `structure_diagram`，`learningGoal`、`prompt`、`caption` 随便写，`language: "en-US"`。然后用 `dbMediaAssetStore.findByCacheKey()` 查。应 **100% 命中**。
 2. 可选（约 $0.03/节）：参照 `tests/lesson-generation-processor.unit.ts` 的内存 store，对试点图谱跑 1 节真实课程生成。`imageGenerate` 要传一个"被调用就计数"的函数，`mediaStore` 用只读包装：`findByCacheKey`、`getById` 走真实库，`insert` 直接抛错。预期该课的非类比图片全部命中，计数为 0。
@@ -266,39 +267,39 @@ await resolveImageAsset({
 
 ## 10. 第 8 步：全量（分批生成，线上导入仍需确认）
 
-按图谱分批跑，建议每批 3–5 个图谱、约 250 张：
+2026 年 10 月原计划按图谱分批，建议每批 3–5 个图谱、约 250 张：
 
 1. 先报告这一批数量、工具额度或费用信息；未知的费用不猜测，额外付费操作须先获准。
-2. `generate-images.ts --graph … --max-images <这批数量>`。
+2. 按本批数量准备出图任务。
 3. 审图（第 5 步）。全量阶段每个图谱至少抽查 20%；任一图谱抽查的不合格率超过 15%，就整个图谱全审。
-4. 导入（第 6 步，`--apply` 需确认）。
-5. 跑 `verify-hits.ts`。
+4. 按本批审核清单导入（第 6 步）。
+5. 按第 7 步核对缓存命中。
 
 全量继续使用内置 `image_gen`，不自动改用 OpenAI 图片 API 或 Batch API。
 
 **全部完成后的验收**：
 
-- 按本次导入清单核对新增行数 + 已存在跳过数 = 1,456，不能用不带批次范围的全库 provider 计数替代。
+- 按本次导入清单核对新增行数 + 已存在跳过数 = 清单概念数（2026-10-27 完整清单为 1,456），不能用不带批次范围的全库 provider 计数替代。
 - 在 Supabase 后台确认 Storage 总用量低于 1 GB（WebP 预计 150–400 MB），数据库大小没有明显增长。
 - 给用户一份总结：张数、不合格率、实际花费、Storage 用量、各图谱命中验证结果。
 
 ## 11. 回滚
 
 - **还没有课程用到预热图时**：删除这批行和对应的 Storage 对象。先确认 `lessons.blocks` 里没有引用这些 `assetId`，因为课程块里存的是 `assetId`，删了会让已生成的课程图片 404。
-  - 查行：按本批导入清单中的明确 `assetId` 查询 `id, storage_path`，并核对 `provider = 'codex-imagegen'`；不得仅凭 provider 或时间范围批量删除。
+  - 查行：按本批实际新增的 `assetId`（排除复用项）查询 `id, storage_path`，并核对 `provider = 'codex-imagegen'`；不得仅凭 provider 或时间范围批量删除。
   - 删对象：Storage REST `DELETE {SUPABASE_URL}/storage/v1/object/{bucket}`，body 为 `{"prefixes": [<storage_path>…]}`，请求头同 `storageHeaders()`。
   - **【需用户确认】** 删除前把清单发给用户。
 - **已经有课程用了**：不要删除。如果整体画风要换，修改 `@primoria/contracts/visual-style` 里的 `LEARNING_OBJECT_STYLE_VERSION`，让所有图片按新风格重新生成。旧图留着，旧课程照常显示。
 
 ## 12. 可选第二轮：中文版
 
-中文课程的 `language` 是 `zh`，缓存键不同，需要另做一套：`alt`、`caption`、`learningGoal` 用中文写，`language: "zh"`。
+本手册的 2026 年 10 月导入记录只覆盖英文。中文课程的 `language` 是 `zh`，缓存键不同，需要另做一套：`alt`、`caption`、`learningGoal` 用中文写，`language: "zh"`。
 
 无图内文字或仅有通用符号的图片，经审核后可以复用原文件，并改写 `alt`、`caption` 和 `learningGoal`。带英文标签或说明的图片需要生成或编辑中文版，并重新审图，不能仅改元数据后当作中文图导入。这一轮先问用户要不要做。
 
 ## 13. 交付物清单
 
-- `apps/web/scripts/image-prewarm/{export-concepts,write-briefs,generate-images,contact-sheet,import-images,verify-hits}.ts`
-- `apps/web/tests/image-prewarm.spec.ts`：覆盖纯函数部分，包括 brief schema 校验、断点续跑的跳过逻辑、预算上限、缓存键与运行时一致。
+- 仓库已有 `apps/web/scripts/image-prewarm/{export-concepts,preflight,finalize-local,validate-metadata}.ts`。第 5–9 节所列的拟建脚本不属于已交付命令。
+- 原计划的 `apps/web/tests/image-prewarm.spec.ts`（仓库未提供）拟覆盖纯函数部分，包括 brief schema 校验、断点续跑的跳过逻辑、预算上限、缓存键与运行时一致。
 - `.private/image-prewarm/`：`README.md`（参数核实记录）、`concepts.en.jsonl`、`briefs.en.jsonl`、`status.en.jsonl`、`images/`、`review.html`、`rejects*.txt`。都不进 Git。
 - 结束时：`pnpm --filter @primoria/web typecheck`、`pnpm lint`、`pnpm --filter @primoria/web test` 全绿。另外更新 `docs/supabase-deployment.md` 的 Lesson image Storage 小节，写上预热脚本的用法。

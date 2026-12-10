@@ -334,7 +334,7 @@
 | mastery 最低证据 | `apps/web/src/lib/mastery/rules.ts` | 这是能力规则，不应为了加快升级而放宽 |
 | 个人主页首屏和星图 | `apps/web/src/app/profile/page.tsx` | 保留服务端主体数据加载 |
 | 任务图、每日委托、徽章筛选 | `apps/web/src/components/profile/gamification-hub.tsx` | 客户端只负责筛选和时区同步 |
-| 奖励提示 | `apps/web/src/components/course/course-block-quiz.tsx` | 只能根据成功的服务端响应显示 |
+| 奖励提示 | `apps/web/src/components/course/block-renderer.tsx`（测验块的 `rewardNotice`） | 只能根据成功的服务端响应显示 |
 | 色彩、布局、响应式和动效 | `apps/web/src/app/globals.css` | 同步 reduced-motion 与移动端单列 |
 | 中英文文案 | `apps/web/src/lib/i18n/dictionaries.ts` | 中英文结构必须保持一致 |
 | 数据表 | `apps/web/src/lib/db/schema.ts`、`apps/web/drizzle/0047_slim_earthquake.sql` | 迁移保持纯新增和向后兼容 |

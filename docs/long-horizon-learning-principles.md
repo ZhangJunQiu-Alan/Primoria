@@ -122,7 +122,7 @@ The core loop is:
 | Evidence | Quiz attempts, learning events, course edits, and Tutor conversations provide raw evidence | Normalize success criteria across teaching methods |
 | Learner state | Concept mastery, six-category learner facts, profile-intake/lesson extractor jobs, and Settings correction/deletion controls | Surface source quotes and confidence more clearly, then measure adaptive value |
 | Motivation feedback | Private XP ledger, eight guild ranks, three daily quests, streaks, course quest map, and ten achievements on Profile | Observe pace and quest quality before changing the fixed launch economy |
-| Method choice | Course blocks, quizzes, catalog interactions, structured artifacts, and sandbox widgets provide multiple teaching forms | Measure which method helped and route from that evidence |
+| Method choice | Eligible lesson blocks support opt-in randomized form assignment. `plan.method_arm` records the assignment, and the analysis compares immediate quiz accuracy by arm | Route future method choices from measured outcomes |
 | Repetition | Cross-session state is durable | Explicit spaced-repetition scheduling remains future work |
 
 This mapping is the boundary between implemented infrastructure and product

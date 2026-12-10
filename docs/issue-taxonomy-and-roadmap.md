@@ -184,7 +184,7 @@ define ownership and lifecycle for:
 - generated application source and review state
 - course/lesson attachment and sharing policy
 
-The 19-component catalog remains the reviewed production path for stateful
+The catalog’s 54 implemented components provide the production path for stateful
 React interactions.
 
 ### P1: Tutor Runtime Productization

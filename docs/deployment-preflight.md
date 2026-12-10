@@ -120,7 +120,8 @@ capability restrictions in `docker-compose.prod.yml`.
    and `/api/health` should report no stalled profile-intake work.
 9. In the main Tutor, open two instances of the same catalog component. Confirm
    their configs remain independent, then reference one instance explicitly in
-   a spoken adjustment and confirm only that instance receives a patch.
+   a spoken adjustment. Confirm the new card applies the adjustment to the selected
+   card’s configuration and both original cards retain their configurations.
 10. If internal analytics is enabled, confirm an allowlisted operator can open
     the analysis page and a normal authenticated user receives a denial.
 11. Run `scripts/pg-restore-drill.sh` and retain its JSON success record. The

@@ -93,8 +93,9 @@ Rows where `planned === delivered` are the control arm and **must stay in the
 analysis**; without them a reader cannot separate "assigned control" from "never
 eligible".
 
-The row grain is `ownerId + lessonId + conceptId`, which is exactly the grain
-`quiz.submit` already uses, so the join needs no schema change.
+Assignment event IDs include `blockOrder`, and each `quiz.submit` carries a
+`blockId` and `questionId`. The analysis joins assignments and quiz outcomes at
+`ownerId + lessonId + conceptId` across those individual events.
 
 ## Reading the result
 

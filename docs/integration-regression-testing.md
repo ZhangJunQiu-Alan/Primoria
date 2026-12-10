@@ -513,14 +513,14 @@ checkouts. The complete gate does not call a paid model provider or publish data
 ### Nightly
 
 - Run daily at 02:00 Asia/Singapore (18:00 UTC).
-- Run Chromium, Firefox, and WebKit.
+- Run the fast and database regression suites and the Chromium, Firefox, and WebKit browser matrix.
 - Smoke-test the production Compose topology through Caddy.
-- Run 100 fixed, versioned, stratified real-model routing cases.
+- Proposed nightly gate: 100 fixed, versioned, stratified real-model routing cases. The workflow has no real-model job.
 
-### Release
+### Release (proposed; no workflow configured)
 
 - Trigger on release tags and manual `workflow_dispatch`.
-- Run the production-topology gate and all 1,718 real-model routing cases.
+- Run the production-topology gate and the full real-model routing fixture (currently 1,726 cases).
 - Critical policy cases require 100% pass.
 - Overall metrics may not fall more than 1 percentage point below the approved
   versioned baseline.

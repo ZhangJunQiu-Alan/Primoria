@@ -1,6 +1,6 @@
 # Visualization 全量覆盖执行任务书
 
-状态：执行中。平台、49项组件注册（2026-10-24 完成批次 009/010/011 集成）及实测回放已交付；参考清单冻结、逐项能力覆盖和全量验收仍未完成。本文是验收要求，实际完成状态与证据见[`visualization-agent-a-handoff.md`](archive/visualization-2026-10/visualization-agent-a-handoff.md)及[`visualization-agent-b-handoff.md`](archive/visualization-2026-10/visualization-agent-b-handoff.md)。
+状态（2026-12-10）：2026-10-24 已交付平台、49 项组件注册（批次 009/010/011 集成）及实测回放。现有 54 项已注册组件；参考清单冻结、逐项能力覆盖和全量验收仍未完成。本文是验收要求，实际完成状态与证据见[`visualization-agent-a-handoff.md`](archive/visualization-2026-10/visualization-agent-a-handoff.md)及[`visualization-agent-b-handoff.md`](archive/visualization-2026-10/visualization-agent-b-handoff.md)。
 
 日期：2026-10-22。工作目录：`/Users/zhangjunqiu/Documents/Project/Primoria`。
 
@@ -22,7 +22,7 @@
 
 已观察到的参考实现包括：物理按目录动态加载专用引擎，公共生命周期/控件与场景计算分离；部分具有 3D 观感的场景使用 Canvas 2D 投影；数学使用场景配置、专门交互和解释面板。应吸收场景组织、参数联动、即时反馈和教学表达，不照搬其执行任意脚本的适配方式。
 
-当前 Primoria 已有 19 个 Catalog 组件，以及专业渲染器、沙箱回退。课程 VisualBlock 尚需接入同一可信组件链路。参考站点的全量案例数尚未完成核实；已观察的物理引擎注册数、数学某学段列表数都不能作为全站总数。
+当前 Primoria 已有 54 个 Catalog 组件，以及专业渲染器、沙箱回退。课程 VisualBlock 通过 `engine: "interactive"` 渲染同一套组件。参考站点的全量案例数尚未完成核实；已观察的物理引擎注册数、数学某学段列表数都不能作为全站总数。
 
 “全量”按以下方法形成有限、可审计的基线：
 
@@ -102,7 +102,7 @@
 
 B 负责新增：
 
-- `data/visualization-components/reference-inventory.v1.json`：冻结参考清单，具有稳定 reference ID、入口 URL、案例 URL、学科/学段、目标、模式、控制、读数、关键关系/公式、观察时间、证据路径、核实状态。
+- `.private/visualization-reference/reference-inventory.v1.json`（可用 `PRIMORIA_REFERENCE_INVENTORY` 指定其他路径）：冻结参考清单，具有稳定 reference ID、入口 URL、案例 URL、学科/学段、目标、模式、控制、读数、关键关系/公式、观察时间、证据路径、核实状态。
 - `data/visualization-components/reference-coverage.v1.json`：每个 reference ID 及子能力对应的 `componentId`、版本、测试/样例 ID、覆盖状态和差异解释。
 - `docs/visualization-reference-inventory.md`：盘点方法、各入口和分母、合并依据、不可访问项、来源与授权边界。
 

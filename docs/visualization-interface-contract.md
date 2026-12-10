@@ -1,6 +1,6 @@
 # Visualization 接口约定 v1
 
-状态：Agent A 已提出并按本约定实施。尚未收到 Agent B 的批次交接或确认；不得据此宣称全站组件已实现。
+状态（2026-12-10）：[Agent B 的批次交接记录](archive/visualization-2026-10/visualization-agent-b-handoff.md)已归档，交付组件已纳入生产 registry。参考站点全量验收尚未核实。下文 A/B 分工记录的是 2026 年 10 月交接时的职责。
 
 ## 不变接口
 

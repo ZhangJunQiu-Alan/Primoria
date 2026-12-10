@@ -90,12 +90,13 @@ Linear Algebra: Vectors and Linear Combinations → Elimination with Matrices �
 
 片中设定：学习者已掌握 Vectors、Elimination、Matrix Operations、Perceptron（灰掉、打勾、跳过），剩下 7 个概念组成 3 节课（每节 2–3 个概念）。
 
-`promo/scripts/export-graph.mjs` 负责：
+2026-12-10 核对：实际导出脚本为 `promo/scripts/export-hero-graph.mjs`，输出 `promo/src/data/hero-graph.json`，含两图概念、先修边和 `inPath` 闭包标记。以下为 2026-10-29 的镜头与排课设计：
+
 1. 读取 `data/knowledge-graphs/source/{deep_learning,linear_algebra}.json` 和 `cross_subject_edges.json`。
 2. 计算 `dl_transformer` 的 prereq 闭包，节点名直接用源文件的 `name`。同时导出整张 deep_learning 图的其余概念，作为远景里的淡色背景。
 3. 用确定性的分层布局（最长路径分层 + 层内按 `default_order` 排序），不用力导向模拟。每层赋一个 z 深度，供 3D 环绕使用。
 4. 课时分组：先尝试在 `apps/web` 环境里用 `tsx` 调用真实的 `buildConceptFrontierOutline`（`apps/web/src/lib/knowledge-graph/concept-frontier.ts`），mastered 集合就是上面 4 个概念。如果因为跨图边或依赖问题跑不通，就按拓扑序加 `default_order` 每 2–3 个分一组，并在 `promo/README.md` 注明"分组为示意"。
-5. 输出 `promo/src/data/graph.json` 和 `lessons.json`，结果提交进 `promo/`，渲染时不读仓库其他目录。
+5. 渲染时从 `promo/` 内读取图谱数据。
 
 ## 4. 分镜表（16 镜，时间为目标值）
 
@@ -129,7 +130,7 @@ Linear Algebra: Vectors and Linear Combinations → Elimination with Matrices �
 | # | 时间 | 镜头/运动 | 画面 | 旁白 |
 | --- | --- | --- | --- | --- |
 | S09 | 0:40–0:45 | 摄像机冲进第一行课时；4 个快切 + 甩镜 | Self-Attention 课时的分步阅读卡：讲解 → 类比（带插图）→ 代码块 → 微距按下 Run，输出 softmax 注意力权重 | VO07 |
-| S10 | 0:45–0:51 | 微距 → 急速拉远 | 拖动交互组件 *Wave superposition* 的滑块，曲线实时变形；镜头急速拉远，这个组件缩成 49 块组件瓦片墙里的一块（真实目录名，跨物理、化学、数学、语文、音乐）。标签 `49 INTERACTIVE COMPONENTS` | VO08 |
+| S10 | 0:45–0:51 | 微距 → 急速拉远 | 拖动交互组件 *Wave superposition* 的滑块，曲线实时变形；镜头急速拉远，这个组件缩成 54 块组件瓦片墙里的一块（真实目录名，跨物理、化学、数学、语文、音乐）。当前产品版标签 `54 INTERACTIVE COMPONENTS`（2026-12-10） | VO08 |
 | S11 | 0:51–0:58 | 三分屏 | 同一个问题 *"Why does attention divide by √d?"*，三个 Tutor 面板同时流式作答：SOCRATIC 反问引导、FEYNMAN 用类比、EUCLID 先定义再推导 | VO09 |
 | S12 | 0:58–1:05 | 中景 + 插入镜头 | 测验选对（全片唯一一次过冲），掌握度环填满；角落小图谱里 Self-Attention 节点变成已掌握（呼应第三幕）。标签 `MASTERY · ≥3 ANSWERS · ≥80%` | VO10 |
 
@@ -192,7 +193,7 @@ promo/
   tsconfig.json           strict
   README.md               预览、渲染、换旁白、换音乐、许可说明、哪些是占位
   scripts/
-    export-graph.mjs      KG 源 → src/data/graph.json、lessons.json
+    export-hero-graph.mjs KG 源 → src/data/hero-graph.json
     scratch-vo.mjs        vo.ts → public/vo/VO01.wav…（macOS say）
     measure-vo.mjs        ffprobe 测每条旁白时长 → src/data/vo-durations.json
     check-claims.mjs      校验片中所有数字（§8）
@@ -216,7 +217,7 @@ promo/
                           MaterialPage、MiniGraph、CitationChip、Constellation
     shots/S01.tsx … S16.tsx
     captions/Captions.tsx
-    data/{graph.json,lessons.json,vo.ts,vo-durations.json,components.json}
+    data/{hero-graph.json,vo.ts,vo-durations.json,components.json}
 ```
 
 **合成（Compositions）**：
@@ -292,14 +293,14 @@ promo/
 - **【检查点】** 交给用户看节奏和旁白时间。
 
 **阶段 1：第三幕（英雄段）**
-- `export-graph.mjs`、GraphScene、InkFlow、环绕、跟拍、匹配到大纲。
+- `export-hero-graph.mjs`、GraphScene、InkFlow、环绕、跟拍、匹配到大纲。
 - **【检查点】** 渲染 S05–S08 片段，以及每镜关键帧静帧。
 
 **阶段 2：第一、二幕**
 - 碎片空间、z 轴穿越、光标匹配剪辑、遮幅退开、冲击帧、墨滴。
 
 **阶段 3：第四幕**
-- 电影版 UI 组件、甩镜、49 组件墙（读真实目录名）、三分屏、测验和掌握度。
+- 电影版 UI 组件、甩镜、S10 组件墙（读真实目录名）、三分屏、测验和掌握度。
 - **【检查点】** 渲染第二到第四幕。
 
 **阶段 4：第五、六幕**

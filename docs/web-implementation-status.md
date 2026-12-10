@@ -104,7 +104,7 @@ Browser CopilotKit
 Visualization is catalog-first:
 
 - Versioned all-subject schema-driven React components selected through
-  `open_interactive_component`; 49 registered components, with bounded catalog
+  `open_interactive_component`; 54 registered components, with bounded catalog
   search instead of inlining the complete catalog above 40 entries.
 - Authenticated Web stage 2 creates a full config or validated minimal patch.
 - Interactive instances are owner-scoped database records with immutable initial
@@ -228,7 +228,7 @@ DB-backed and browser suites remain separate CI gates. The routing fixture has
 28 cases; validate-only checks and real-model evaluation are distinct. Older
 successful real-model runs remain dated evidence, not a current guarantee;
 rerun the evaluator after catalog or prompt changes.
-Learning-goal routing has a permanent 1,718-case bilingual corpus with a
+Learning-goal routing has a permanent 1,726-case bilingual corpus with a
 1,718-case minimum, gold-policy invariants, deterministic course-scope checks,
 and a CI gate. Historical real-model results for the two reported production
 regressions are recorded in `docs/knowledge-graph/learning-goal-routing.md`.

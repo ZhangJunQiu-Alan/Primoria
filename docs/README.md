@@ -31,8 +31,8 @@ use the priority order below and verify behavior against the code.
 ## Interactive visualization
 
 - [`交互组件规范.md`](交互组件规范.md) — canonical production component contract, routing flow, file boundaries, and acceptance gates.
-- [`visualization-full-coverage-execution.md`](visualization-full-coverage-execution.md) — active execution contract for reference-site coverage, two coding agents, 20 real-model prompts, and a replay-only acceptance website; full-reference acceptance remains incomplete.
-- [`visualization-interface-contract.md`](visualization-interface-contract.md) — shared component, versioned course payload, reference inventory, and batch handoff contract.
+- [`visualization-full-coverage-execution.md`](visualization-full-coverage-execution.md) — reference-site coverage requirements, the October 2026 two-agent delivery, 20 real-model prompts, and a replay-only acceptance website; full-reference acceptance remains incomplete.
+- [`visualization-interface-contract.md`](visualization-interface-contract.md) — shared component, versioned course payload, reference inventory, and October 2026 batch handoff responsibilities.
 - [`visualization-reference-inventory.md`](visualization-reference-inventory.md) — reference-site inventory method, counts, and the private-material boundary (inventory and evidence stay out of the repository).
 - [`opengenerative-ui-adaptation.md`](opengenerative-ui-adaptation.md) — renderer patterns adopted by Primoria and remaining future ideas.
 
@@ -46,7 +46,7 @@ use the priority order below and verify behavior against the code.
 ## Operations and engineering
 
 - [`deployment-preflight.md`](deployment-preflight.md) — production release, privileges, verification, rollback, and recovery.
-- [`image-prewarm-handoff.md`](image-prewarm-handoff.md) — Codex built-in image generation runbook for standard Chinese concept images in Supabase Storage, with teaching-first text/label review, provenance, confirmation gates, verification, and rollback; no OpenAI image API key.
+- [`image-prewarm-handoff.md`](image-prewarm-handoff.md) — Codex built-in image generation runbook for standard English concept images: October 2026 Supabase import, current exporter limit, teaching-first review, provenance, verification, and rollback.
 - [`dependency-security.md`](dependency-security.md) — production audit policy, overrides, and accepted non-blocking findings.
 - [`integration-regression-testing.md`](integration-regression-testing.md) — approved critical-journey regression architecture, deterministic test data, CI layers, and release gates.
 - [`issue-taxonomy-and-roadmap.md`](issue-taxonomy-and-roadmap.md) — issue labels and current implementation slices.

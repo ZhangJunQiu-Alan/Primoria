@@ -36,11 +36,11 @@ Remove an override once its direct owner resolves the vulnerable dependency.
 | `dompurify <3.4.11 -> 3.4.11` | Web/rendering | Fix Mermaid sanitizer mutation, cross-realm, and `IN_PLACE` bypasses with available patches. | Mermaid directly resolves 3.4.11 or newer. |
 | `form-data <4.0.6 -> 4.0.6` | Platform/dependencies | Fix multipart field-name and filename CRLF injection. | No production path resolves a version below 4.0.6. |
 | `graphql-scalars <=2.0.0 -> 2.0.1` | Web/CopilotKit runtime | Fix `GHSA-x8rm-f576-gq67` PhoneNumber regex denial of service. The 2.x release requires GraphQL 16+ and drops Node 20 support; the application already uses GraphQL 16 and Node 22. CopilotKit JSON scalars and TypeGraphQL date-scalar interoperability require type, integration and build validation for this cross-major override. | CopilotKit and TypeGraphQL directly resolve a patched scalar package. |
-| `hono <4.12.25 -> 4.12.25` | Platform/dependencies | Fix credentialed CORS origin reflection in the middleware default. | CopilotKit, MCP SDK, and memory dependencies all resolve 4.12.25 or newer. |
-| `postcss 8.x <8.5.10 -> 8.5.10` | Web/build | Fix unsafe CSS stringification in the Next build dependency. | Next directly resolves 8.5.10 or newer. |
+| `hono <4.13.13 -> 4.13.13` | Platform/dependencies | Fix credentialed CORS origin reflection in the middleware default. | CopilotKit, MCP SDK, and memory dependencies all resolve 4.13.13 or newer. |
+| `postcss >=8.0.0 <9.0.0 -> 8.5.26` | Web/build | Fix unsafe CSS stringification in the Next build dependency. | Next directly resolves 8.5.26 or newer. |
 | `prismjs <1.30.0 -> 1.30.0` | Web/rendering | Fix DOM clobbering in CopilotKit's refractor syntax-highlighting path. | Refractor directly resolves 1.30.0 or newer. |
 | `undici <6 / 6.x -> 6.29.1`, `7.x -> 7.30.1` | Platform/dependencies | Same-line patches for the Node fetch client. | All production owners require the patched versions. |
-| `ws 8.x <8.21.0 -> 8.21.0` | Agent/runtime | Fix fragmented-message memory exhaustion in production WebSocket clients. | All production owners require 8.21.0 or newer. |
+| `ws >=8.0.0 <8.23.0 -> 8.23.1` | Agent/runtime | Fix fragmented-message memory exhaustion in production WebSocket clients. | All production owners require 8.23.1 or newer. |
 | `zod <4.6.6 -> 4.6.6` | Platform/dependencies | Fix `GHSA-mrhx-c7xc-m3w5`. The AG-UI 0.0.52 core, both A2UI packages, and Mem0's OSS prompt schemas use `zod/v3` from 4.6.6 for schema type and JSON Schema compatibility. The Zod patch rejects oversized constrained collections before parsing their elements on that compatibility path. Web and Agent also retain their request array limits. | All consumers require 4.6.6 or newer and the remaining legacy schemas migrate to the v4 API. |
 
 | `fast-uri 3.x <3.1.9 -> 3.1.9` | Platform/dependencies | Patch scheme, host and path normalization advisories without crossing the 3.x API line. | All owners require 3.1.9 or newer. |
@@ -70,8 +70,9 @@ moved to Zod 4.6.6.
 PR #77's fresh audit detected `GHSA-x8rm-f576-gq67` through CopilotKit's
 `graphql-scalars@1.25.0`. The override resolves 2.0.1, the
 [officially patched version](https://github.com/advisories/GHSA-x8rm-f576-gq67),
-without changing the audit threshold or adding an exception. The existing
-Zod 3 exception and its expiry remain unchanged.
+without changing the audit threshold or adding an exception. The Zod 3
+exception was still open at that time; it closed on 2026-12-08 when Zod 3 was
+removed from the production dependency tree (PR #79).
 
 `copilot-scalar-compat.spec.ts` checks the JSON scalar APIs CopilotKit imports,
 TypeGraphQL's ISO date scalar, and adversarial PhoneNumber rejection in a child

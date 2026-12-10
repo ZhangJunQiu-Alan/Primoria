@@ -87,7 +87,7 @@ clearest case — 186 of its 201 covered SEAB requirements resolve into
 *applicable* requirements (excluding outcomes deliberately routed to the
 pedagogy layer), all 10 reach full coverage.
 
-`scripts/derive-overlay-prereq-edges.mjs` derives prerequisite edges for this
+`apps/web/scripts/derive-overlay-prereq-edges.mjs` derives prerequisite edges for this
 batch from official syllabus outcome order, using the concept coverage already
 recorded in `curricula/mappings/pending/`. It emitted 170 intra-graph edges and
 337 cross-graph edges as `needs_review`. The 2026-10 review judged each one:
@@ -118,7 +118,7 @@ edges). The script now refuses `--apply` against approved graphs.
 - The pre-approval migration scripts (`apply-*-resolutions.mjs`,
   `upgrade-*-outcomes.mjs`, `build-cn-sg-core-pedagogy.mjs`,
   `derive-overlay-prereq-edges.mjs`) rebuild their outputs as `needs_review`, so
-  `scripts/kg-approval-guard.mjs` makes them refuse to overwrite owner-approved
+  `apps/web/scripts/kg-approval-guard.mjs` makes them refuse to overwrite owner-approved
   files. Change approved content through a new review record.
 
 ## Remaining content-quality warnings

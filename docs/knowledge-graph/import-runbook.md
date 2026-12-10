@@ -37,7 +37,7 @@ inventory and counts are maintained in [`catalog.md`](catalog.md).
 - `diagnostic_hypothesis` 只表示由概念边界推导、可用于诊断的错误模型，不得写成“学生普遍如此”。只有 A/B 级、已核验的教育研究或官方阅卷报告直接记录该错误模型时才能标记 `empirically_documented`；同时必须保存原研究样本、方法、发现和外推限制。
 - `concept_boundary_design` 和 `curriculum_assessment_alignment` 分别说明教学策略和探针目前由概念边界、课程要求与学科证据推导，不冒充已验证的教学效果研究。
 - 每个档案必须链接真实 graph alias 和 canonical ID，至少包含课程标准与教材两类权威证据；所有内容默认 `needs_review`，只有人工 decision record 可以批准。
-- 前两批中国大陆 + 新加坡四学科核心档案由 `pnpm --filter @primoria/web build:core-pedagogy` 重建：共 48 个概念档案、96 条误区候选、48 个教学策略和 96 个可判分探针，地区与四学科均衡。其中 5 条具有直接实证来源，其余 91 条仍是诊断假设。`validate:kg` 同时校验 Schema、证据来源、稳定 ID、探针对误区的内部引用、“未证实流行率”措辞，以及实证来源的权威等级、类型和核验状态。
+- 前两批中国大陆 + 新加坡四学科核心档案已获批准，`pnpm --filter @primoria/web build:core-pedagogy` 会拒绝覆盖；修改须另建审阅记录。两批共 48 个概念档案、96 条误区候选、48 个教学策略和 96 个可判分探针，地区与四学科均衡。其中 5 条具有直接实证来源，其余 91 条仍是诊断假设。`validate:kg` 同时校验 Schema、证据来源、稳定 ID、探针对误区的内部引用、“未证实流行率”措辞，以及实证来源的权威等级、类型和核验状态。
 - 实证升级按“证据支持主张”而不是“论文提到相近概念”判断。例如，中国高中电场访谈研究只访谈 3 名筛选学生，且把想法解释为情境化知识资源，本批不据此把电场错误模型升级为 `empirically_documented`。
 
 ## KG 质量评估方向
@@ -49,7 +49,8 @@ inventory and counts are maintained in [`catalog.md`](catalog.md).
 2. id 全局唯一（允许跨学科先修边）。
 3. prereq 边无环（必须是 DAG，才能排课）。
 4. 引用完整：边端点、concept 的 topic 字段都指向存在节点。
-5. 入口可控：无入边的起点 concept 是该学科真正入门概念，数量合理。
+
+质量警告：无入边的 concept 数超过 `max(5, ceil(概念数 × 15%))` 时，人工复核这些起点是否适合入门；该警告不阻断校验。
 
 ### 二、内容质量（满足门禁后人工/LLM 审）
 1. **覆盖完整性**：对标权威大纲（MIT 课程 / A-Level 考纲），不缺核心、不越界。

@@ -66,8 +66,8 @@ and tests remain the source of truth once implemented.
 ### 4.1 上传到文件夹
 
 ```text
-POST /api/materials (folderId, role) → 抽取 + 分块（不变）→ kg_status = pending
-  → 入队 material_kg_jobs（Postgres lease/fencing，同一文件夹串行）
+POST /api/materials (folderId, role) → 抽取 + 分块
+  仅当 folder.kind = subject 且 role = lecture：kg_status = pending → 入队 material_kg_jobs（Postgres lease/fencing，同一文件夹串行）
 worker:
   1. 小 KG：一次模型调用，输入本讲资料目录 + 文件夹已有概念清单
      → 本讲概念（引用片段）+ sameAs + requires

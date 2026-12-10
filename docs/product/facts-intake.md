@@ -24,8 +24,8 @@ reports job status. A learner has at most one queued/running profile intake.
 `profile_fact_intake_jobs` is separate from lesson `extractor_jobs`. The shared
 Extractor Worker claims profile intake first and uses the same lease, heartbeat,
 fencing, two-attempt retry, and stale-recovery pattern. A job temporarily stores
-`source_text`; completion, cancellation, stale recovery, and permanent failure
-clear it. Logs contain IDs, status, duration, and result counts, never source or
+`source_text` across retryable lease expiry so the next worker can extract it.
+Completion, cancellation, and permanent failure (including exhausted lease recovery) clear it. Logs contain IDs, status, duration, and result counts, never source or
 model text.
 
 `learner_profiles` stores `education_stage`, `curriculum_system`,

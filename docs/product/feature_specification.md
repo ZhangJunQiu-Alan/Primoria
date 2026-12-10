@@ -147,9 +147,10 @@ to the main Tutor and `concept-agent` system prompts:
   in one to three lines without restating definitions.
 
 Every style shares one presentation, also defined in `tutor-style-prompt.mjs`:
-teaching replies are structured cards — two to four blocks with bold
+teaching replies default to structured cards — two to four blocks with bold
 emoji-icon labels, comparisons in small tables, and the closing question in a
-blockquote. Tool-call sentences, greetings, and quick factual lookups stay
+blockquote. An explicit learner request for a format, order, or length takes precedence.
+Tool-call sentences, greetings, and quick factual lookups stay
 plain text.
 
 Style is not a learner fact and never enters lesson generation.
@@ -158,7 +159,7 @@ styles and checks deterministic behavior markers against a real model.
 
 Important tool behavior:
 
-- `position_learning_goal`: only main-Tutor entry for creating a course.
+- `request_course_intake`: main-Tutor entry for new courses. Web checks background readiness before positioning or building. `position_learning_goal` remains a compatibility entry with the same gate.
 - `open_interactive_component`: opens or adjusts a catalog component.
 - `render_chat_quiz`: temporary quiz in chat; it does not update course mastery.
 - specialized renderers: charts, diagrams, physics, algorithms, math, 3D, waves, graphs, molecules.
@@ -340,7 +341,7 @@ replace KG positioning, or generate “perfect notes.”
 
 Visualization uses three ordered layers:
 
-1. **Declarative catalog:** 49 pre-engineered React components across STEM,
+1. **Declarative catalog:** 54 pre-engineered React components across STEM,
    humanities, language, social science, geography, art, music, and psychology.
 2. **Specialized structured renderers:** chart, Mermaid, physics, algorithm,
    math, 3D, wave, graph, and molecule representations.
@@ -538,7 +539,7 @@ pnpm build
 DB-backed and browser suites are separate gates; see `README.md` and
 `docs/deployment-preflight.md`.
 
-`pnpm test:learning-goal-routing` currently verifies and validates 1,718 cases
+`pnpm test:learning-goal-routing` currently verifies and validates 1,726 cases
 across all 31 runtime graphs. The protected minimum is 1,718, bilingual labels
 are required, and each China/Singapore graph must retain English and Chinese
 manual boundary coverage.

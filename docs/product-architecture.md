@@ -153,7 +153,7 @@ capped at two, while `goal` and `profile_context` remain profile-only.
 
 Onboarding persists the learning goal/KG anchor, confirmed education stage and
 curriculum, a skippable free-text Facts intake, and Tutor style. Step two shows
-the curriculum as a compact inline badge: a single stage/region candidate is
+the curriculum as a compact inline badge: a sole candidate for the selected stage is
 displayed directly; multiple candidates remain unselected until the learner
 chooses. Continue, not IP detection, is the persistence boundary.
 `POST /api/onboarding/facts` writes the structured context synchronously and,
@@ -179,7 +179,7 @@ implemented Catalog component
 → plan_visualization + widgetRenderer sandbox fallback
 ```
 
-For one of the 49 implemented catalog components, the model calls
+For one of the 54 implemented catalog components, the model calls
 `open_interactive_component`. The browser then calls the authenticated Web API,
 which generates and validates a full config or minimal adjustment patch. Config
 state remains browser/Web-owned; the Agent only emits the stateless signal.

@@ -118,8 +118,9 @@ price from token counts.
 
 Add `--judge` to `--responses` or `--live` to review failed `contains_all`,
 `contains_any`, and `regex` checks in correctness, personalization, and pedagogy.
-The judge receives one rubric description, the learner prompt, the supplied
-sources, and the tutor response per call. A positive verdict needs a verbatim
+Each call includes one rubric description, the learner prompt, `learnerContext`,
+the supplied sources, the tutor response, and `referenceWording` (the expected
+values or the regex pattern). A positive verdict needs a verbatim
 quote of at most 160 characters found in the response after whitespace
 normalization. The runner calls the judge sequentially at temperature zero and
 retries malformed JSON once.
