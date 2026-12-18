@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { archiveCourse, deleteCourse, getCourse, unarchiveCourse } from "@/lib/courses/store";
 import { requireAuthUser } from "@/lib/auth/guard";
+import { jsonResponse } from "@/lib/http/json-response";
 
 const PatchSchema = z.object({
   archived: z.boolean(),
@@ -15,7 +16,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!course) {
     return NextResponse.json({ error: "Course not found" }, { status: 404 });
   }
-  return NextResponse.json({ course });
+  return jsonResponse({ course });
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -25,7 +26,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const body = PatchSchema.parse(await request.json());
   const course = body.archived ? await archiveCourse(id, user?.id ?? null) : await unarchiveCourse(id, user?.id ?? null);
   if (!course) return NextResponse.json({ error: "Course not found" }, { status: 404 });
-  return NextResponse.json({ course });
+  return jsonResponse({ course });
 }
 
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {

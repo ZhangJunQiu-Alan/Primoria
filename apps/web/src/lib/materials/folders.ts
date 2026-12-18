@@ -141,21 +141,31 @@ export async function listFolderMaterials(ownerId: string, folderId: string, db:
   return rows.map(toMaterialSummary);
 }
 
-/** Delete a subject folder; its files move to the end of the unsorted inbox. */
+/** Delete a subject folder; its files move to the end of the unsorted inbox.
+ * Both folders' graph locks are taken (uploads and moves into the inbox take
+ * the inbox's, so positions there stay distinct), then the courses on the
+ * folder's graph (FOR UPDATE, as a rebuild locks them): a job deciding from
+ * the graph reads it before or after the folder goes, never half of each. */
 export async function deleteFolder(ownerId: string, folderId: string): Promise<boolean> {
   return getDb().transaction(async (tx) => {
-    await lockFolderGraphs(tx, [folderId]);
+    const inbox = await ensureUnsortedFolder(ownerId, tx);
+    await lockFolderGraphs(tx, [folderId, inbox.id]);
     const folder = await getFolder(ownerId, folderId, tx);
     if (!folder) return false;
     if (folder.kind === "unsorted") throw new FolderInputError("unsorted_locked", "The Unsorted folder cannot be deleted.");
     const graphId = folderGraphId(folderId);
+    await tx
+      .select({ id: courses.id })
+      .from(courses)
+      .where(and(eq(courses.ownerId, ownerId), eq(courses.graphId, graphId)))
+      .orderBy(asc(courses.id))
+      .for("update");
     // A graph that teaches nothing any more (one the previous runtime kept
     // after the last lecture went) is retired before it is detached, while
     // the folder can still tell: its courses lose the lessons not generated
     // yet and its file list is emptied, as when the last lecture goes now.
     const kept = await getMaterialGraph(graphId, ownerId, tx);
     if (kept && !(await folderGraphTeachable(tx, kept))) await rebuildFolderGraph(ownerId, folderId, tx);
-    const inbox = await ensureUnsortedFolder(ownerId, tx);
     const [moving, inboxFiles] = await Promise.all([
       listFolderMaterials(ownerId, folderId, tx),
       listFolderMaterials(ownerId, inbox.id, tx),

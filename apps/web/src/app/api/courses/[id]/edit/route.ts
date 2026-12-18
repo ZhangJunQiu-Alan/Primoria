@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/http/json-response";
 import { z } from "zod";
 import {
   addCourseBlock,
@@ -83,7 +84,7 @@ async function handlePost(request: Request, context: { params: Promise<{ id: str
           {},
           ownerId,
         );
-        return NextResponse.json({ course: result.course, block: result.block });
+        return jsonResponse({ course: result.course, block: result.block });
       }
       case "add": {
         const result = await addCourseBlock(
@@ -91,7 +92,7 @@ async function handlePost(request: Request, context: { params: Promise<{ id: str
           {},
           ownerId,
         );
-        return NextResponse.json({ course: result.course, block: result.block });
+        return jsonResponse({ course: result.course, block: result.block });
       }
       case "transform": {
         const result = await transformCourseBlock(
@@ -99,15 +100,15 @@ async function handlePost(request: Request, context: { params: Promise<{ id: str
           {},
           ownerId,
         );
-        return NextResponse.json({ course: result.course, block: result.block });
+        return jsonResponse({ course: result.course, block: result.block });
       }
       case "remove": {
         const result = await removeCourseBlock({ courseId: id, blockId: body.blockId, instruction: body.instruction }, ownerId);
-        return NextResponse.json({ course: result.course });
+        return jsonResponse({ course: result.course });
       }
       case "move": {
         const result = await moveCourseBlock({ courseId: id, blockId: body.blockId, toIndex: body.toIndex, instruction: body.instruction }, ownerId);
-        return NextResponse.json({ course: result.course });
+        return jsonResponse({ course: result.course });
       }
     }
   } catch (error) {

@@ -46,32 +46,6 @@ export function materialGroundingKey(
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);
 }
 
-/** The cache scope of a picture drawn for a block of a material course
- * outside the lesson worker (the course editor), as mediaAssetCacheKey takes
- * it: the containing lesson's grounding key, which is also what the worker
- * scoped the lesson's pictures by, so a concept's picture is reused only while
- * the lesson is written from the same sources. A lesson its graph no longer
- * teaches (kept after its lecture went) gets a scope of its own; a block in
- * no lesson, one of its own. Null for other courses, and for a block not
- * placed yet (its picture has no concepts, and is keyed by its prompt). */
-export async function blockImageScope(
-  course: { graphId?: string | null; lessons: { id: string; topicId?: string | null; conceptIds?: string[] | null; blocks?: { id: string }[] | null }[] },
-  ownerId: string,
-  blockId: string | undefined,
-  db?: DbOrTx,
-): Promise<string | null> {
-  if (!isMaterialGraphId(course.graphId) || !blockId) return null;
-  const lesson = course.lessons.find((entry) => entry.blocks?.some((block) => block.id === blockId));
-  if (!lesson) return `block:${blockId}`;
-  const record = await getMaterialGraph(course.graphId!, ownerId, db);
-  const conceptIds = lesson.conceptIds ?? [];
-  const present = new Set(record?.graph.topics.flatMap((topic) => topic.conceptIds.map((concept) => concept.conceptId)) ?? []);
-  const taught = record && (conceptIds.length > 0
-    ? conceptIds.some((id) => present.has(id))
-    : record.graph.topics.some((topic) => topic.topicId === lesson.topicId));
-  return taught ? materialGroundingKey(record, lesson) : `lesson:${lesson.id}`;
-}
-
 /** The lesson's grounding key as stored now, read through `db` (the
  * publication's transaction, under the course lock that folder rebuilds also
  * take). Null when the course, the lesson or its material graph is gone. */

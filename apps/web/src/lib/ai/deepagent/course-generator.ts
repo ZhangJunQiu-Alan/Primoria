@@ -25,7 +25,6 @@ import { InteractiveComponentPayloadSchema } from "@primoria/contracts/artifacts
 import { parseInteractivePayload } from "@/lib/interactive/payload";
 import { getImplementedComponent } from "@/lib/interactive/components/registry";
 import { isMaterialGraphId } from "@/lib/materials/types";
-import { blockImageScope } from "@/lib/courses/lesson-grounding";
 
 const TextBlockSchema = z.object({
   type: z.literal("text"),
@@ -608,9 +607,7 @@ async function generateImageBlock(input: GenerateBlockInput, settings: TutorProv
   const materialCourse = isMaterialGraphId(input.course.graphId);
   if (materialCourse && !input.ownerId) throw new Error("Material course images require an owner.");
   const imageOwnerId = materialCourse ? input.ownerId ?? null : null;
-  // A material lesson's pictures are scoped by its sources, as the lesson
-  // worker scopes them (blockImageScope).
-  const cacheScope = imageOwnerId ? await blockImageScope(input.course, imageOwnerId, input.sourceBlock?.id) : null;
+  const cacheScope = materialCourse ? editorImageScope(input.course, input.sourceBlock?.id) : null;
   // A concept that already has a cached image always resolves to it, so the
   // model only titles that picture instead of briefing one nobody would see.
   const existing = await findReusableImage(conceptIds, { ownerId: imageOwnerId, cacheScope, language: input.course.language }).catch(() => null);
@@ -647,6 +644,24 @@ You are now writing a BRIEF for ONE static teaching IMAGE block for an existing 
   });
   const [finalized] = await finalizeImageBlocks([pending], { ownerId: imageOwnerId, cacheScope, model: IMAGE_MODEL, language: input.course.language ?? null });
   return finalized;
+}
+
+/** The cache scope of a picture the editor draws in a material course (see
+ * mediaAssetCacheKey). A block is turned into a picture from what the lesson
+ * shows, which was written from the sources it had when published; they may
+ * be gone (a deleted lecture), or the concept may now come from another file,
+ * and nothing records which. So the picture is kept to its lesson, apart from
+ * the pictures the lesson worker caches by grounding: it is not offered to
+ * another lesson, and no other lesson's picture is offered for it. A block in
+ * no lesson keeps its own; a new block (no concepts: its picture is keyed by
+ * its prompt) none. */
+export function editorImageScope(
+  course: { lessons: { id: string; blocks?: { id: string }[] | null }[] },
+  blockId: string | undefined,
+): string | null {
+  if (!blockId) return null;
+  const lesson = course.lessons.find((entry) => entry.blocks?.some((block) => block.id === blockId));
+  return lesson ? `editor:lesson:${lesson.id}` : `editor:block:${blockId}`;
 }
 
 // A fresh brief gets one repair round for unusable alt/caption text, matching

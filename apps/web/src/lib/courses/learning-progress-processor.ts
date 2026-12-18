@@ -74,10 +74,17 @@ export async function processLearningProgressJob(claim: LearningProgressClaim): 
     if (!(await lockLearningProgressFence(fence, tx))) throw new LeaseLostError("lease lost before mastery update");
     await lockOwnerMastery(tx, ownerId);
     const { course, lesson, graphId, graph, topic } = await readLessonAnchor({ ownerId, courseId, lessonId }, tx);
-    const canRemediate = await courseGraphTeachable(tx, { courseId, ownerId });
+    // A graph nothing can be generated from any more (its last lecture went;
+    // a graph the previous runtime kept may still list lessons never
+    // written): no remediation, and the next lesson is the next one already
+    // written, as accepting any other could only be refused.
+    const canGenerateLessons = await courseGraphTeachable(tx, { courseId, ownerId });
     const sorted = [...course.lessons].sort((a, b) => a.sortKey - b.sortKey);
     const currentIndex = sorted.findIndex((entry) => entry.id === lessonId);
-    const nextLesson = currentIndex >= 0 ? sorted[currentIndex + 1] ?? null : null;
+    const remaining = currentIndex >= 0 ? sorted.slice(currentIndex + 1) : [];
+    const nextLesson = canGenerateLessons
+      ? remaining[0] ?? null
+      : remaining.find((entry) => entry.status === "generated") ?? null;
     const currentConceptIds = (lesson.conceptIds?.length ?? 0) > 0
       ? lesson.conceptIds!
       : topic.conceptIds.map((concept) => concept.conceptId);
@@ -106,7 +113,7 @@ export async function processLearningProgressJob(claim: LearningProgressClaim): 
       graphId,
       language: course.language,
       graph,
-      canRemediate,
+      canRemediate: canGenerateLessons,
       currentTopicId: topic.topicId,
       currentConceptIds,
       currentLessonSortKey: lesson.sortKey,

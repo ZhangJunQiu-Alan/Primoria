@@ -42,8 +42,8 @@ function main() {
   assert(/kind="image"/.test(blockRenderer), "image block uses the image BlockShell kind");
 
   // ── Chat context ─────────────────────────────────────────────────
-  assert(courseAi.includes('block.type === "image"'), "tutor context serializes image alt/caption");
-  assert(/imageKind: block.imageKind/.test(courseAi), "image context carries imageKind");
+  assert(read("src/components/course/course-tutor-context.ts").includes('block.type === "image"'), "tutor context serializes image alt/caption");
+  assert(/imageKind: block.imageKind/.test(read("src/components/course/course-tutor-context.ts")), "image context carries imageKind");
 
   // ── Styles ───────────────────────────────────────────────────────
   assert(styles.includes(".course-image {"), "image element has dedicated styling");

@@ -85,9 +85,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   the set restored from the archive meanwhile is reused (second transaction);
   an existing course found there is held (FOR KEY SHARE) against deletion
   before its lessons are read. A picture the course editor draws for a block
-  of a material course is cached under the containing lesson's grounding key
-  (`blockImageScope`, as the lesson worker scopes it); a lesson its graph no
-  longer teaches gets a scope of its own.
+  of a material course is cached for its lesson only (`editorImageScope`):
+  nothing records which sources the lesson was written from, so it is kept
+  apart from the worker's grounding-scoped pictures and from other lessons.
 - Every job queue (lesson generation, lecture KG, learning progress,
   extractor, profile intake) and the tutor run store check a lease against the
   database clock after taking the job's row lock.

@@ -18,7 +18,10 @@ users/identities/sessions; no Supabase browser SDK or Supabase Auth is used.
 | Lesson images | Supabase Storage `lesson-media` | server-side secret key only |
 
 Platform limits that shape the code: a request body is at most 4.5 MB (files
-are uploaded in parts), so is a buffered response (file bytes are streamed);
+are uploaded in parts; a saved code block is capped at 100,000 characters, a
+mind map at 200 KB, and each text field of the course Tutor's context at
+20,000), so is a buffered response (file bytes are streamed, and so is any
+whole-course JSON past 1 MB: `jsonResponse`);
 a function lives at most 300 s, counted from the request's arrival, which the
 proxy stamps on every request (long routes run inside a budget that ends at
 285 s, jobs yield and resume, a tutor run stops and reports before the

@@ -493,6 +493,19 @@ async function main() {
       const [kept] = await sql`select material_ids from material_topic_graphs where graph_id = ${folderGraphId(folder)}`;
       ok((kept.material_ids as string[]).includes("fc11_only"), "the kept graph still lists the deleted lecture");
       await refusesPlannedLesson(owner, created.courseId, first.id, "deleted");
+      // Completing the generated lesson proposes no lesson that cannot be
+      // written: the course completes, or the next lesson already written.
+      {
+        const outline = await sql`select id from lessons where course_id = ${created.courseId} order by sort_key`;
+        ok(outline.length >= 3, `the kept outline still lists lessons not written (${outline.length})`);
+        const completed = await (await progressJob(owner, created.courseId, first.id))();
+        ok(!completed.error && completed.decision?.kind === "course_complete", `with none written after it, the course completes (${String(completed.error)}: ${completed.decision?.kind} ${completed.decision?.targetLessonId ?? ""})`);
+        const done = await completions(owner, created.courseId);
+        ok(done.events === 1 && done.achievements === 1, `the completion event and achievement are recorded (${JSON.stringify(done)})`);
+        await sql`update lessons set status = 'generated', blocks = '[]'::jsonb where id = ${outline[2].id}`;
+        const next = await (await progressJob(owner, created.courseId, first.id))();
+        ok(!next.error && next.decision?.kind === "next" && next.decision.targetLessonId === outline[2].id, `the next lesson written is proposed, past one that is not (${String(next.error)}: ${next.decision?.targetLessonId})`);
+      }
       await sql`delete from lessons where course_id = ${created.courseId} and id <> ${first.id}`;
       const state = await folderCourse.loadFolderCourseState(owner, folder);
       ok(state?.newConceptCount === 0, `no new concepts are offered (${state?.newConceptCount})`);
@@ -1087,6 +1100,68 @@ async function main() {
         const [moved] = await sql`select f.kind from learning_materials m join material_folders f on f.id = m.folder_id where m.id = ${uploaded.value!.material.id}`;
         ok(moved?.kind === "unsorted", "the uploaded file moved to Unsorted");
       }
+    }
+
+    // ── 23. Two folders deleted at once both append to Unsorted: their files
+    //    get distinct positions, each folder's as one group.
+    {
+      const { deleteFolder, ensureUnsortedFolder } = await import("../src/lib/materials/folders");
+      const owner = "fc23_owner";
+      await seedUser(sql, owner);
+      const inbox = await ensureUnsortedFolder(owner);
+      const file = async (id: string, folder: string, position: number) => {
+        await sql`insert into learning_materials (id, owner_id, title, file_name, mime_type, byte_length, content_sha256, char_count, chunk_count, folder_id, role, position, order_source)
+                  values (${id}, ${owner}, ${id}, ${`${id}.md`}, 'text/markdown', 60, ${`sha_${id}`}, 60, 1, ${folder}, 'reference', ${position}, 'upload')`;
+      };
+      await file("fc23_inbox", inbox.id, 1);
+      for (const folder of ["fc23_a", "fc23_b"]) {
+        await sql`insert into material_folders (id, owner_id, name, kind, created_at, updated_at) values (${folder}, ${owner}, ${folder}, 'subject', now(), now())`;
+        await file(`${folder}_1`, folder, 1);
+        await file(`${folder}_2`, folder, 2);
+      }
+      const pause = hold((tx) => tx.execute(sqlTag`select id from learning_materials where id = 'fc23_a_2' for update`));
+      await pause.taken;
+      const deletingA = settle(deleteFolder(owner, "fc23_a"));
+      await waitFor("the first deletion to wait on its file", async () => (await waiting()) >= 1);
+      const deletingB = settle(deleteFolder(owner, "fc23_b"));
+      await Promise.race([waitFor("the second deletion to wait for the first", async () => (await waiting()) >= 2), deletingB]);
+      await pause.release();
+      const [a, b] = [await deletingA, await deletingB];
+      ok(!a.error && !b.error && a.value === true && b.value === true, `both folders are deleted (${String(a.error)}, ${String(b.error)})`);
+      const rows = await sql`select id, position from learning_materials where owner_id = ${owner} and folder_id = ${inbox.id} order by position`;
+      const positions = rows.map((row) => row.position as number);
+      ok(new Set(positions).size === positions.length && positions.length === 5, `positions in Unsorted are distinct (${positions.join(",")})`);
+      const order = rows.map((row) => (row.id as string).slice(0, 6)).join(",");
+      ok(order === "fc23_i,fc23_a,fc23_a,fc23_b,fc23_b", `each folder's files stay together (${order})`);
+    }
+
+    // ── 24. A folder deleted while a lesson's progress is decided: the
+    //    deletion waits for the decision (it locks the graph's courses), and
+    //    the detached graph still teaches remediation afterwards.
+    {
+      const { deleteFolder } = await import("../src/lib/materials/folders");
+      const { courseGraphTeachable } = await import("../src/lib/materials/folder-graph-teachable");
+      const owner = "fc24_owner";
+      const folder = "fc24_folder";
+      await subjectFolder(owner, folder, [["fc24_a", "Heat"]]);
+      const { courseId } = await folderCourse.createFolderCourse(owner, folder);
+      const [first] = await sql`select id, concept_ids from lessons where course_id = ${courseId} order by sort_key limit 1`;
+      await sql`update lesson_generation_jobs set status = 'completed' where course_id = ${courseId}`;
+      await sql`update lessons set status = 'generated', blocks = '[]'::jsonb where id = ${first.id}`;
+      const deciding = hold(async (tx) => {
+        await tx.execute(sqlTag`select id from courses where id = ${courseId} for key share`);
+        ok(await courseGraphTeachable(tx, { courseId, ownerId: owner }), "the decision reads the course's graph as teachable");
+      });
+      await deciding.taken;
+      const deleting = settle(deleteFolder(owner, folder));
+      await Promise.race([waitFor("the deletion to wait for the decision", async () => (await waiting()) >= 1), deleting]);
+      ok((await countOf(sql`select count(*)::int as n from material_folders where id = ${folder}`)) === 1, "the folder is still there while the decision runs");
+      await deciding.release();
+      const deleted = await deleting;
+      ok(!deleted.error && deleted.value === true, `the folder is then deleted (${String(deleted.error)})`);
+      ok(await courseGraphTeachable(getDb(), { courseId, ownerId: owner }), "the detached graph still teaches");
+      const progress = await (await progressJob(owner, courseId, first.id, [{ conceptId: (first.concept_ids as string[])[0], correct: false }]))();
+      ok(!progress.error && progress.decision?.kind === "remediation", `a weak concept is remediated from it (${String(progress.error)}: ${progress.decision?.kind})`);
     }
   } finally {
     await teardownTestDb(sql);

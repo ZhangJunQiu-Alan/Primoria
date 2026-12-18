@@ -42,32 +42,33 @@ describe("editor image brief", () => {
     finalizeImageBlocks.mockReset().mockImplementation(async (blocks: CourseBlock[]) => blocks);
   });
 
-  it("scopes a material lesson's picture by the lesson's sources, as the lesson worker does", async () => {
+  it("keeps a material lesson's editor picture to its lesson, apart from the worker's grounding-scoped pictures", async () => {
     const { materialGroundingKey } = await import("../src/lib/courses/lesson-grounding");
-    const source: CourseBlock = { id: "src", type: "text", markdown: "Lenses", conceptIds: ["c1"] } as CourseBlock;
-    const lesson = { id: "lsn_1", topicId: "t1", conceptIds: ["c1"], blocks: [source] };
-    const materialCourse = { ...course, graphId: "mat_0123456789abcdef", lessons: [lesson] } as unknown as Course;
-    const graph = { graphId: "mat_0123456789abcdef", subject: "Optics", topics: [{ topicId: "t1", name: "Lenses", nameZh: null, defaultOrder: 1, conceptIds: [{ conceptId: "c1", name: "Focus", nameZh: null, defaultOrder: 1 }], successors: [], prereqTopics: [], isRoot: true }], conceptEdges: [] };
-    const record = (materialId: string) => ({ graph, conceptSources: { c1: [{ materialId, chunkOrdinal: 0 }] } });
-    const transform = () => generateBlock({ course: materialCourse, targetType: "image", instruction: "draw it", sourceBlock: source, ownerId: "u1" });
-    const scopes: unknown[] = [];
-    for (const materialId of ["lecture_a", "lecture_b"]) {
-      getMaterialGraph.mockResolvedValueOnce(record(materialId));
+    const source = { id: "src", type: "text", markdown: "Lenses", conceptIds: ["c1"] } as CourseBlock;
+    const other = { id: "src2", type: "text", markdown: "Lenses again", conceptIds: ["c1"] } as CourseBlock;
+    const lessons = [
+      { id: "lsn_1", topicId: "t1", conceptIds: ["c1"], blocks: [source] },
+      { id: "lsn_2", topicId: "t1", conceptIds: ["c1"], blocks: [other] },
+    ];
+    const materialCourse = { ...course, graphId: "mat_0123456789abcdef", lessons } as unknown as Course;
+    const transform = async (sourceBlock: CourseBlock) => {
       invoke.mockResolvedValueOnce(brief);
-      await transform();
+      await generateBlock({ course: materialCourse, targetType: "image", instruction: "draw it", sourceBlock, ownerId: "u1" });
       const scope = findReusableImage.mock.lastCall?.[1].cacheScope;
-      expect(scope).toBe(materialGroundingKey(record(materialId) as never, lesson));
       expect(finalizeImageBlocks.mock.lastCall?.[1]).toMatchObject({ ownerId: "u1", cacheScope: scope });
-      scopes.push(scope);
+      return scope;
+    };
+    const first = await transform(source);
+    expect(first).toBe("editor:lesson:lsn_1");
+    // Another lesson on the same concept (a lesson kept from a deleted lecture
+    // and one written from the file that now sources it) shares nothing.
+    expect(await transform(other)).toBe("editor:lesson:lsn_2");
+    // Nor does the worker's cache for any grounding of the lesson.
+    const graph = { topics: [{ topicId: "t1", conceptIds: [{ conceptId: "c1", name: "Focus", nameZh: null }] }] };
+    for (const materialId of ["lecture_a", "lecture_b"]) {
+      expect(first).not.toBe(materialGroundingKey({ graph, conceptSources: { c1: [{ materialId, chunkOrdinal: 0 }] } } as never, lessons[0]));
     }
-    // Lecture A deleted: c1 now comes from lecture B, and A's picture is not found.
-    expect(scopes[0]).not.toBe(scopes[1]);
-
-    // The lesson's concepts all left the graph: a scope of its own.
-    getMaterialGraph.mockResolvedValueOnce({ graph: { ...graph, topics: [] }, conceptSources: {} });
-    invoke.mockResolvedValueOnce(brief);
-    await transform();
-    expect(findReusableImage.mock.lastCall?.[1].cacheScope).toBe("lesson:lsn_1");
+    expect(getMaterialGraph).not.toHaveBeenCalled();
   });
 
   it("writes a fresh brief when the optional reusable-image lookup fails", async () => {

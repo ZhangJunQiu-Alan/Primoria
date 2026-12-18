@@ -9,18 +9,14 @@ import { PrimoriaCopilotChatSurface } from "@/components/tutor/copilot-chat-surf
 import { usePrimoriaGenerativeUI } from "@/hooks/use-primoria-copilot";
 import type { Course, CourseBlock } from "@/lib/courses/types";
 import { msg, useT } from "@/lib/i18n/client";
+import { buildCourseContext, clipContextText, type CourseAISelectedTextContext } from "./course-tutor-context";
 
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 620;
 const DEFAULT_SIDEBAR_WIDTH = 410;
 const COURSE_COPILOT_PROMPT_EVENT = "primoria:course-copilot-prompt";
 
-export type CourseAISelectedTextContext = {
-  blockId: string;
-  blockTitle: string;
-  blockType: CourseBlock["type"];
-  text: string;
-};
+export type { CourseAISelectedTextContext } from "./course-tutor-context";
 
 type CourseAIAssistantPanelProps = {
   course: Course;
@@ -35,87 +31,6 @@ type CourseAIAssistantPanelProps = {
   selectedTextContext: CourseAISelectedTextContext | null;
   currentLessonId: string | null;
 };
-
-function blockToContext(block: CourseBlock) {
-  const title = block.title ?? block.type;
-  if (block.type === "text") {
-    return { id: block.id, type: block.type, title, markdown: block.markdown };
-  }
-  if (block.type === "analogy") {
-    return {
-      id: block.id,
-      type: block.type,
-      title,
-      source: block.source,
-      target: block.target,
-      mapping: block.mapping,
-    };
-  }
-  if (block.type === "transfer") {
-    return {
-      id: block.id,
-      type: block.type,
-      title,
-      fromDomain: block.fromDomain,
-      toDomain: block.toDomain,
-      explanation: block.explanation,
-      example: block.example,
-    };
-  }
-  if (block.type === "visual") {
-    return {
-      id: block.id,
-      type: block.type,
-      title,
-      description: block.description,
-      htmlSummary: (block.html ?? "").slice(0, 900),
-    };
-  }
-  if (block.type === "image") {
-    return {
-      id: block.id,
-      type: block.type,
-      title,
-      imageKind: block.imageKind,
-      alt: block.alt,
-      caption: block.caption,
-    };
-  }
-  if (block.type !== "code") return { id: block.id, type: block.type, title };
-  return {
-    id: block.id,
-    type: block.type,
-    title,
-    language: block.language,
-    explanation: block.explanation,
-    code: block.code,
-  };
-}
-
-function buildCourseContext(
-  course: Course,
-  visibleBlocks: CourseBlock[],
-  selectedBlock: CourseBlock | null,
-  selectedText: CourseAISelectedTextContext | null,
-) {
-  return {
-    course: {
-      id: course.id,
-      title: course.title,
-      topic: course.topic,
-      summary: course.summary,
-      estimatedMinutes: course.estimatedMinutes,
-      blocks: visibleBlocks.map((block, index) => ({
-        index: index + 1,
-        id: block.id,
-        type: block.type,
-        title: block.title ?? block.type,
-      })),
-    },
-    selectedBlock: selectedBlock ? blockToContext(selectedBlock) : null,
-    selectedText,
-  };
-}
 
 function clampSidebarWidth(width: number) {
   return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width));
@@ -151,7 +66,7 @@ function CourseRevisionAction({
           body: JSON.stringify({
             blockId: selectedBlock.id,
             comment: String(instruction ?? ""),
-            selectedText: selectedTextContext?.blockId === selectedBlock.id ? selectedTextContext.text : undefined,
+            selectedText: selectedTextContext?.blockId === selectedBlock.id ? clipContextText(selectedTextContext.text) : undefined,
           }),
         });
         const data = (await response.json()) as { course?: Course; block?: CourseBlock; error?: string };
