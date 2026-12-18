@@ -1,5 +1,6 @@
 "use client";
 
+import { replaceCourseBlock, type BlockStillCurrent } from "@/lib/courses/replace-block";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -662,15 +663,8 @@ export function CourseDetailClient({
 
   // Lift an in-place block edit (e.g. saved code) into the course state so the
   // Copilot context and any remount read the new version, not the stale one.
-  function updateBlockInCourse(next: CourseBlock) {
-    setCourse((prev) => ({
-      ...prev,
-      lessons: prev.lessons.map((lesson) =>
-        lesson.blocks
-          ? { ...lesson, blocks: lesson.blocks.map((b) => (b.id === next.id ? next : b)) }
-          : lesson,
-      ),
-    }));
+  function updateBlockInCourse(next: CourseBlock, isCurrent?: BlockStillCurrent) {
+    setCourse((prev) => replaceCourseBlock(prev, next, isCurrent));
   }
 
   function selectBlock(block: CourseBlock) {

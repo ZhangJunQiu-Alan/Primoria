@@ -540,6 +540,32 @@ async function main() {
         ok((await stored()).block.type === "text", "and stays as it is");
       }
 
+      // The assistant's rewrite or transformation is written only over the
+      // block it was made from: a learner's save that landed while it wrote
+      // is not dropped (409 block_changed); made from the block as it is
+      // now, it applies.
+      {
+        const { ownerId, courseId, first } = await twoLessonCourse();
+        const original = { id: "r", topic: "Waves" };
+        await sql`update lessons set status = 'generated', blocks = ${sql.json([{ id: "mm2", type: "mind_map", title: "Map", root: original }])} where id = ${first}`;
+        const blockNow = async () => (await courses.getCourse(courseId, ownerId))!.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === "mm2")!;
+        const read = await blockNow();
+        const learner = { id: "r", topic: "Waves", children: [{ id: "b", topic: "Branch the learner added" }] };
+        ok((await courses.saveMindMapRoot(courseId, "mm2", { root: learner as never, base: original }, ownerId)).ok, "the learner's save lands while the assistant writes");
+        const explanation = { id: "mm2", type: "text", content: "Written from the map as it was" } as never;
+        let conflict = "";
+        try {
+          await courses.updateBlock(courseId, "mm2", explanation, ownerId, read);
+        } catch (error) {
+          conflict = (error as { reason?: string }).reason ?? String(error);
+        }
+        ok(conflict === "block_changed", `the transformation made from the older map is refused (${conflict})`);
+        const kept = await blockNow();
+        ok(kept.type === "mind_map" && JSON.stringify((kept as { root: unknown }).root) === JSON.stringify(learner), "the learner's branch stays");
+        const updated = await courses.updateBlock(courseId, "mm2", explanation, ownerId, kept);
+        ok(updated?.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === "mm2")?.type === "text", "made from the map as it is now, it applies");
+      }
+
       // Publication racing archive of the same course: both apply, no deadlock.
       {
         let failures = 0;

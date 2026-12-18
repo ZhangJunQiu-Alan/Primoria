@@ -1,5 +1,6 @@
 "use client";
 
+import type { BlockStillCurrent } from "@/lib/courses/replace-block";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { python } from "@codemirror/lang-python";
@@ -21,7 +22,7 @@ export function CodeBlockView({
 }: {
   block: CodeBlock;
   courseId?: string;
-  onSaved?: (block: CodeBlock) => void;
+  onSaved?: (block: CodeBlock, isCurrent?: BlockStillCurrent) => void;
 }) {
   const lang = runnableLanguage(block.language);
 
@@ -50,7 +51,7 @@ function RunnableCodeBlock({
   block: CodeBlock;
   courseId?: string;
   language: "python" | "javascript";
-  onSaved?: (block: CodeBlock) => void;
+  onSaved?: (block: CodeBlock, isCurrent?: BlockStillCurrent) => void;
 }) {
   // The AI-generated original, used by "restore original". block.code may already
   // be a user edit (originalCode is backfilled on first save).
@@ -129,7 +130,9 @@ function RunnableCodeBlock({
       // Lift the new code into the parent course state so the Copilot context and
       // any later remount read the saved version, not the stale generated one.
       // Mirrors the server's originalCode backfill.
-      onSaved?.({ ...block, code, originalCode: block.originalCode ?? block.code });
+      // Only while the reader still has it as code: a save answering after the
+      // assistant turned the block into another type must not bring it back.
+      onSaved?.({ ...block, code, originalCode: block.originalCode ?? block.code }, (current) => current.type === "code");
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -176,7 +176,8 @@ export async function editBlock(
 
   const next = normalizeEditedBlock(rewritten, block);
   await assertPersistableCourseBlock(next);
-  const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId);
+  // Written only over the block the rewrite was made from.
+  const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId, block);
   if (!updatedCourse) throw new Error("Update failed");
   await recordCourseEditEvent({
     courseId: input.courseId,
@@ -265,7 +266,8 @@ export async function transformBlock(
     ...(previous.pedagogicalRole ? { pedagogicalRole: previous.pedagogicalRole } : {}),
   };
   await assertPersistableCourseBlock(next);
-  const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId);
+  // Written only over the block the new one was generated from.
+  const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId, previous);
   if (!updatedCourse) throw new Error("Update failed");
 
   await recordCourseEditEvent({

@@ -68,9 +68,21 @@ export async function listCourses(ownerId?: string | null, options: { includeArc
   return listCourseSummariesFromDb(resolvedOwnerId, options);
 }
 
-export async function updateBlock(courseId: string, blockId: string, next: CourseBlock, ownerId?: string | null): Promise<Course | undefined> {
+/** Replace a block with one written from `expected`, the block as it was
+ * read: if it changed since (a learner's save landed while the assistant
+ * wrote), the replacement would drop that change, so it is refused
+ * (CourseEditConflictError "block_changed"). */
+export async function updateBlock(
+  courseId: string,
+  blockId: string,
+  next: CourseBlock,
+  ownerId: string | null | undefined,
+  expected: CourseBlock,
+): Promise<Course | undefined> {
   return mutateBlocks(courseId, ownerId, (lesson) => {
-    if (!lesson.blocks?.some((block) => block.id === blockId)) return null;
+    const current = lesson.blocks?.find((block) => block.id === blockId);
+    if (!current || !lesson.blocks) return null;
+    if (!isDeepStrictEqual(current, expected)) throw new CourseEditConflictError("block_changed");
     return { ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) };
   });
 }

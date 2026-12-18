@@ -15,10 +15,27 @@ export type MindMapSaver = {
   /** Save the latest edit now, after any save on its way. */
   flush(): Promise<MindMapSaveState>;
   /** An editor shows this map: it is told the state now and while mounted;
-   * saved blocks go to `onSaved` even after it unmounts (the reader keeps the
-   * course). */
-  attach(input: { onState: (state: MindMapSaveState) => void; onSaved?: (block: MindMapBlock) => void }): () => void;
+   * saved blocks go to `onSaved` (with the root that save started from) even
+   * after it unmounts (the reader keeps the course). */
+  attach(input: {
+    onState: (state: MindMapSaveState) => void;
+    onSaved?: (block: MindMapBlock, from: MindMapNode | null) => void;
+  }): () => void;
 };
+
+/** JSON values equal whatever order their keys come in (as jsonb reorders them). */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((entry, index) => sameJson(entry, b[index]));
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left).filter((key) => left[key] !== undefined);
+  return keys.length === Object.keys(right).filter((key) => right[key] !== undefined).length
+    && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
 
 export const MIND_MAP_SAVE_DELAY_MS = 300;
 
@@ -27,7 +44,10 @@ export const MIND_MAP_SAVE_DELAY_MS = 300;
 // opened again, with the draft kept). One save per map is on its way at a
 // time, each sent with the root the server held before it, so a save never
 // lands over a later one; the server refuses a save made from a root it no
-// longer holds (another tab, an edit by the assistant).
+// longer holds (another tab, an edit by the assistant). A save whose outcome
+// is unknown (the connection dropped, the server failed, or its answer could
+// not be read) is sent again as it was before anything newer: the server
+// takes a root it already holds as saved, so it lands once either way.
 const savers = new Map<string, MindMapSaver & { idle(): boolean }>();
 let pageHooksInstalled = false;
 
@@ -57,14 +77,16 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
   if (existing) return existing;
   installPageHooks();
 
+  type SaveRequest = { root: MindMapNode; base: MindMapNode | null };
   let base: MindMapNode | null = root ?? null;
   let draft: MindMapNode | null = null;
+  let uncertain: SaveRequest | null = null;
   let sending: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let state: MindMapSaveState = "saved";
   let mounted = 0;
   let onState: ((state: MindMapSaveState) => void) | null = null;
-  let onSaved: ((block: MindMapBlock) => void) | null = null;
+  let onSaved: ((block: MindMapBlock, from: MindMapNode | null) => void) | null = null;
 
   const setState = (next: MindMapSaveState) => {
     state = next;
@@ -74,25 +96,37 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
     if (saver.idle() && savers.get(key) === saver) savers.delete(key);
   };
 
-  async function send(root: MindMapNode) {
+  async function send(request: SaveRequest) {
+    let response: Response;
     try {
-      const response = await fetch(`/api/courses/${courseId}/blocks/${blockId}`, {
+      response = await fetch(`/api/courses/${courseId}/blocks/${blockId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "mind_map", root, base }),
+        body: JSON.stringify({ type: "mind_map", root: request.root, base: request.base }),
       });
-      if (!response.ok) {
-        setState(response.status === 413 ? "too_large" : response.status === 409 ? "conflict" : "failed");
-        return;
-      }
-      const body = (await response.json().catch(() => null)) as { block?: MindMapBlock } | null;
-      base = body?.block?.root ?? root;
-      if (draft === root) draft = null;
-      setState("saved");
-      if (body?.block) onSaved?.(body.block);
     } catch {
+      uncertain = request;
       setState("failed");
+      return;
     }
+    if (!response.ok) {
+      // A refusal wrote nothing; a server error may have come after the write.
+      uncertain = response.status >= 500 ? request : null;
+      setState(response.status === 413 ? "too_large" : response.status === 409 ? "conflict" : "failed");
+      return;
+    }
+    const body = (await response.json().catch(() => null)) as { block?: Partial<MindMapBlock> } | null;
+    const block = body?.block;
+    if (!block || block.id !== blockId || block.type !== "mind_map" || !block.root || typeof block.root !== "object") {
+      uncertain = request;
+      setState("failed");
+      return;
+    }
+    uncertain = null;
+    base = block.root;
+    if (draft === request.root) draft = null;
+    setState("saved");
+    onSaved?.(block as MindMapBlock, request.base);
   }
 
   const saver: MindMapSaver & { idle(): boolean } = {
@@ -100,8 +134,8 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
       return state;
     },
     current: () => draft ?? base ?? root,
-    pending: () => draft !== null || sending !== null,
-    idle: () => mounted === 0 && draft === null && sending === null && timer === null,
+    pending: () => draft !== null || uncertain !== null || sending !== null,
+    idle: () => mounted === 0 && draft === null && uncertain === null && sending === null && timer === null,
     change(next) {
       draft = snapshot(next);
       if (timer) clearTimeout(timer);
@@ -116,20 +150,22 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
         timer = null;
       }
       while (sending) await sending;
-      const next = draft;
-      if (!next) {
+      // A save whose outcome is unknown goes again first, exactly as it was.
+      const request = uncertain ?? (draft ? { root: draft, base } : null);
+      if (!request) {
         forgetWhenIdle();
         return state;
       }
-      if (mindMapBytes(next) > MAX_MIND_MAP_BYTES) {
+      if (request !== uncertain && mindMapBytes(request.root) > MAX_MIND_MAP_BYTES) {
         setState("too_large");
         return state;
       }
-      sending = send(next).finally(() => {
+      sending = send(request).finally(() => {
         sending = null;
       });
       await sending;
-      // A later edit came in while this one was on its way: save it too.
+      // A later edit came in while this one was on its way (or after the
+      // save retried first): save it too.
       if (draft && state === "saved") return saver.flush();
       forgetWhenIdle();
       return state;

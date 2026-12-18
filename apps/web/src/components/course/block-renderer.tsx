@@ -1,5 +1,6 @@
 "use client";
 
+import type { BlockStillCurrent } from "@/lib/courses/replace-block";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -139,7 +140,7 @@ export function BlockRenderer({
 }: {
   block: CourseBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock) => void;
+  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
   contentLanguage?: string | null;
   /** The lesson is still a preview: its quizzes cannot be submitted yet. */
   lessonGenerating?: boolean;
@@ -378,7 +379,7 @@ function CodeBlockView({
 }: {
   block: CodeBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock) => void;
+  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
 }) {
   return (
     <BlockShell kind="code" title={block.title}>
@@ -394,7 +395,7 @@ function MindMapBlockView({
 }: {
   block: MindMapBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock) => void;
+  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
 }) {
   return (
     <BlockShell kind="mind_map" title={block.title}>

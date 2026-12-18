@@ -46,9 +46,17 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   server last stored (it refuses a save made from an older root, or for a block
   that is no longer a mind map, with 409, and keeps the block's other fields);
   leaving the step saves the last edit at once, a draft that did not save is
-  kept for when the step opens again, the reader's course gets each saved
-  block, and closing the page with a change not saved asks first. The editor
-  says when a change was too large, refused or failed. Python/JavaScript run in a browser Web Worker with an execution
+  kept for when the step opens again, and closing the page with a change not
+  saved asks first. A save whose outcome is unknown (the connection dropped,
+  a server error, an unreadable answer) is sent again as it was before
+  anything newer; the server takes a root it already holds as saved. The
+  reader's course takes a saved block only while it still holds the block
+  the save started from (a late answer cannot bring back a block the
+  assistant has since replaced). The editor says when a change was too
+  large, refused or failed. The map opens through Mind Elixir 5's
+  `init(data)` (a test runs the installed bundle). The assistant's rewrite
+  and transformation are written only over the block they were made from
+  (409 `block_changed` if a learner's save landed meanwhile). Python/JavaScript run in a browser Web Worker with an execution
   timeout; Python loads Pyodide separately from that execution budget.
 - Course library search, status filters, sorting, pagination, generation status,
   course deletion, and share management.

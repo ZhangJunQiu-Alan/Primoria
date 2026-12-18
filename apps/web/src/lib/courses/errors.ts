@@ -17,15 +17,18 @@ export class CourseEditRejectedError extends Error {
 }
 
 /** The edit cannot apply to the course as it is now: the lesson is still
- * being written (its blocks would be replaced when it is published), or the
- * block it was placed after is gone. */
+ * being written (its blocks would be replaced when it is published), the
+ * block it was placed after is gone, or the block it rewrites changed since
+ * it was read (a learner's save landed while the assistant wrote). */
 export class CourseEditConflictError extends Error {
   readonly code = "course_edit_conflict";
 
-  constructor(readonly reason: "lesson_generating" | "anchor_removed") {
+  constructor(readonly reason: "lesson_generating" | "anchor_removed" | "block_changed") {
     super(reason === "lesson_generating"
       ? "This lesson is still being written. Edit it once it is finished."
-      : "The block this was going after was removed. Please retry.");
+      : reason === "anchor_removed"
+        ? "The block this was going after was removed. Please retry."
+        : "This block changed while the edit was being written. Please retry.");
     this.name = "CourseEditConflictError";
   }
 }

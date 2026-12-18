@@ -1,38 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { MindMapBlock, MindMapNode } from "@/lib/courses/types";
+import type { MindElixirCtor, MindElixirInstance } from "mind-elixir";
+import type { CourseBlock, MindMapBlock, MindMapNode } from "@/lib/courses/types";
 import { loadBrowserScript } from "@/lib/browser-script-loader";
 import { useT } from "@/lib/i18n/client";
-import { mindMapSaver, type MindMapSaveState } from "./mind-map-saves";
-
-type MindElixirInstance = {
-  init: () => void;
-  getData: () => { nodeData: MindMapNode };
-  bus: { addListener: (event: string, cb: (op: unknown) => void) => void };
-  destroy?: () => void;
-};
-
-type MindElixirConstructor = {
-  new (opts: {
-    el: HTMLElement;
-    direction: number;
-    data: { nodeData: MindMapNode };
-    draggable: boolean;
-    editable: boolean;
-    contextMenu: boolean;
-    toolBar: boolean;
-    keypress: boolean;
-  }): MindElixirInstance;
-  LEFT: number;
-  RIGHT: number;
-  SIDE: number;
-};
+import { mindMapSaver, sameJson, type MindMapSaveState } from "./mind-map-saves";
 
 const MIND_ELIXIR_CDN_URL = "https://cdn.jsdelivr.net/npm/mind-elixir@5.12.2/dist/MindElixir.iife.js";
 
+// The browser build exposes the package's module (its default export is the
+// editor), typed by the installed package of the same version.
 function loadMindElixir() {
-  return loadBrowserScript<{ default: MindElixirConstructor }>(MIND_ELIXIR_CDN_URL, "MindElixir");
+  return loadBrowserScript<{ default: MindElixirCtor }>(MIND_ELIXIR_CDN_URL, "MindElixir");
 }
 
 export function MindMapBlockRenderer({
@@ -42,8 +22,9 @@ export function MindMapBlockRenderer({
 }: {
   block: MindMapBlock;
   courseId?: string;
-  /** A saved map, for the reader's copy of the course (also once unmounted). */
-  onSaved?: (block: MindMapBlock) => void;
+  /** A saved map, for the reader's copy of the course (also once unmounted):
+   * applied only while that copy is still the map the save started from. */
+  onSaved?: (block: MindMapBlock, isCurrent: (current: CourseBlock) => boolean) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onSavedRef = useRef(onSaved);
@@ -58,7 +39,11 @@ export function MindMapBlockRenderer({
     if (!containerRef.current) return;
     // Without a course (a preview) edits stay on the page.
     const saver = courseId ? mindMapSaver({ courseId, blockId: block.id, root: block.root }) : null;
-    const detach = saver?.attach({ onState: setSaveState, onSaved: (saved) => onSavedRef.current?.(saved) });
+    const detach = saver?.attach({
+      onState: setSaveState,
+      onSaved: (saved, from) =>
+        onSavedRef.current?.(saved, (current) => current.type === "mind_map" && sameJson((current as MindMapBlock).root ?? null, from)),
+    });
     let me: MindElixirInstance | null = null;
     let disposed = false;
 
@@ -68,18 +53,18 @@ export function MindMapBlockRenderer({
       const instance = new MindElixir({
         el: containerRef.current,
         direction: MindElixir.SIDE,
-        // An edit not saved yet (the step was left before it saved) is kept.
-        data: { nodeData: saver?.current() ?? block.root },
-        draggable: true,
         editable: true,
         contextMenu: false,
         toolBar: false,
         keypress: true,
       });
-      instance.init();
+      // The map is given to init (the constructor takes only options). An
+      // edit not saved yet (the step was left before it saved) is kept.
+      const failed = instance.init({ nodeData: (saver?.current() ?? block.root) as never });
+      if (failed) throw failed;
       me = instance;
-      instance.bus.addListener("operation", () => saver?.change(instance.getData().nodeData));
-    }).catch((error) => console.error("[course] Mind map library failed to load:", error));
+      instance.bus.addListener("operation", () => saver?.change(instance.getData().nodeData as unknown as MindMapNode));
+    }).catch((error) => console.error("[course] Mind map failed to open:", error));
 
     return () => {
       disposed = true;
