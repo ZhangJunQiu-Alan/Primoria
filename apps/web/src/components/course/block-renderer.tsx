@@ -46,6 +46,7 @@ type CodeBlockRunnerProps = {
 type MindMapBlockRendererProps = {
   block: MindMapBlock;
   courseId?: string;
+  onSaved?: (block: MindMapBlock) => void;
 };
 type WidgetRendererProps = {
   title: string;
@@ -165,7 +166,7 @@ export function BlockRenderer({
       />
     );
   }
-  if (block.type === "mind_map") return <MindMapBlockView block={block} courseId={courseId} />;
+  if (block.type === "mind_map") return <MindMapBlockView block={block} courseId={courseId} onBlockUpdated={onBlockUpdated} />;
   if (block.type === "slide") return <SlideBlockView block={block} />;
   if (block.type === "worksheet") return <WorksheetBlockView block={block} />;
   return <UnknownBlockView block={block} />;
@@ -386,10 +387,18 @@ function CodeBlockView({
   );
 }
 
-function MindMapBlockView({ block, courseId }: { block: MindMapBlock; courseId?: string }) {
+function MindMapBlockView({
+  block,
+  courseId,
+  onBlockUpdated,
+}: {
+  block: MindMapBlock;
+  courseId?: string;
+  onBlockUpdated?: (block: CourseBlock) => void;
+}) {
   return (
     <BlockShell kind="mind_map" title={block.title}>
-      <MindMapBlockRenderer block={block} courseId={courseId} />
+      <MindMapBlockRenderer block={block} courseId={courseId} onSaved={onBlockUpdated} />
     </BlockShell>
   );
 }

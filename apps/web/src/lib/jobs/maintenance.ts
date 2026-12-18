@@ -20,6 +20,9 @@ const RECONCILE_BATCH_SIZE = 100;
 const EXTRACTOR_RECONCILE_INTERVAL_SECONDS = 15 * 60;
 const TUTOR_RUN_PRUNE_INTERVAL_SECONDS = 24 * 60 * 60;
 const GRAPH_RETIRE_INTERVAL_SECONDS = 24 * 60 * 60;
+/** A graph's retirement (locks, a rebuild or a reconciliation) starts only
+ * with this much budget left. */
+const GRAPH_RETIRE_BUDGET_MS = 15_000;
 /** A course build after an expired onboarding intake is only started with
  * this much budget left (positioning + outline). */
 const COURSE_BUILD_BUDGET_MS = 200_000;
@@ -46,6 +49,15 @@ export async function claimPeriodicSlot(name: string, intervalSeconds: number, h
   `);
   const list = Array.isArray(rows) ? rows : ((rows as { rows?: unknown[] }).rows ?? []);
   return list.length > 0;
+}
+
+/** Give a claimed slot back (the work stopped before it was done), so the
+ * next sweep takes it up instead of waiting out the interval. */
+export async function releasePeriodicSlot(name: string, holder: string): Promise<void> {
+  await getDb().execute(sql`
+    update worker_heartbeats set heartbeat_at = 'epoch', updated_at = now()
+    where worker_type = ${`maintenance:${name}`} and worker_id = ${holder}
+  `);
 }
 
 export async function runMaintenance({ budget, holder }: { budget: ExecutionBudget; holder: string }): Promise<MaintenanceSummary> {
@@ -118,9 +130,17 @@ export async function runMaintenance({ budget, holder }: { budget: ExecutionBudg
 
   // Graphs the previous runtime kept teaching nothing lose the lessons that
   // can no longer be written (see retire-graphs.ts).
+  // Under the sweep's budget; a batch it cuts short (or a full one) leaves
+  // the slot to the next sweep.
   await step("materialGraphs.retire", async () => {
-    if (!(await claimPeriodicSlot("material-graph-retire", GRAPH_RETIRE_INTERVAL_SECONDS, holder))) return "skipped";
-    await retireUnteachableMaterialGraphs(RECONCILE_BATCH_SIZE);
+    const canStart = () => budget.canStart(GRAPH_RETIRE_BUDGET_MS);
+    if (!canStart() || !(await claimPeriodicSlot("material-graph-retire", GRAPH_RETIRE_INTERVAL_SECONDS, holder))) return "skipped";
+    let done = false;
+    try {
+      ({ done } = await retireUnteachableMaterialGraphs({ limit: RECONCILE_BATCH_SIZE, canStart }));
+    } finally {
+      if (!done) await releasePeriodicSlot("material-graph-retire", holder);
+    }
   });
 
   await step("extractor.reconcile", async () => {

@@ -1178,8 +1178,12 @@ async function main() {
       // A folder course, and a detached graph that still teaches (24).
       const teachableBefore = [(await lessonsOf("fc21_owner")).length, (await lessonsOf("fc24_owner")).length];
 
-      const retired = await retireUnteachableMaterialGraphs();
-      ok(retired >= 3, `the legacy graphs are retired (${retired})`);
+      // A sweep out of budget stops between graphs and says it is not done.
+      let starts = 0;
+      const cut = await retireUnteachableMaterialGraphs({ canStart: () => starts++ < 1 });
+      ok(cut.retired === 1 && !cut.done, `a cut-short batch retires one graph and is not done (${cut.retired}, ${cut.done})`);
+      const rest = await retireUnteachableMaterialGraphs();
+      ok(cut.retired + rest.retired >= 3 && rest.done, `the next one retires the rest (${rest.retired}, ${rest.done})`);
       for (const owner of ["fc_owner_13", "fc_owner_14c_old", "fc_owner_14c_oldref"]) {
         const left = await lessonsOf(owner);
         ok(left.length > 0 && left.every((row) => row.status === "generated"), `only generated lessons stay (${owner}: ${left.map((row) => row.status).join(",")})`);
@@ -1196,7 +1200,55 @@ async function main() {
       const summary = summarizeCourse(course!);
       ok(summary.lessons.every((lesson) => lesson.progress === "completed"), "the course reads as finished");
       ok(summary.currentLesson?.status === "generated" && currentCourseLesson(course!)?.status === "generated", "and resumes on a written lesson");
-      ok((await retireUnteachableMaterialGraphs()) === 0, "a second run finds nothing left to retire");
+      const again = await retireUnteachableMaterialGraphs();
+      ok(again.retired === 0 && again.done, "a further run finds nothing left to retire");
+    }
+
+    // ── 26. A folder deleted while its course is created or synced: the
+    //    deletion wins the folder's lock and keeps the graph (detached) for
+    //    the course on it, archived or not; neither request then starts or
+    //    extends a course in the folder's name from that snapshot.
+    {
+      const { deleteFolder } = await import("../src/lib/materials/folders");
+      const { lockFolderGraphs } = await import("../src/lib/materials/lecture-kg-jobs");
+      for (const mode of ["create", "sync"] as const) {
+        const owner = `fc26_owner_${mode}`;
+        const folder = `fc26_folder_${mode}`;
+        await subjectFolder(owner, folder, [[`fc26_${mode}_a`, "Tides"], [`fc26_${mode}_b`, "Currents"]]);
+        const { courseId } = await folderCourse.createFolderCourse(owner, folder);
+        const [first] = await sql`select id from lessons where course_id = ${courseId} order by sort_key limit 1`;
+        await sql`update lesson_generation_jobs set status = 'completed' where course_id = ${courseId}`;
+        await sql`update lessons set status = 'generated', blocks = '[]'::jsonb where id = ${first.id}`;
+        // Archived, a creation would start a new course; with lessons
+        // missing, a sync would add them back.
+        if (mode === "create") await sql`update courses set archived_at = now() where id = ${courseId}`;
+        else await sql`delete from lessons where course_id = ${courseId} and id <> ${first.id}`;
+        const footprint = async () => [
+          await countOf(sql`select count(*)::int as n from courses where owner_id = ${owner}`),
+          await countOf(sql`select count(*)::int as n from lessons where owner_id = ${owner}`),
+          await countOf(sql`select count(*)::int as n from lesson_generation_jobs where owner_id = ${owner}`),
+        ].join();
+        const before = await footprint();
+
+        const gate = hold((tx) => lockFolderGraphs(tx, [folder]));
+        await gate.taken;
+        const deleting = settle(deleteFolder(owner, folder));
+        await Promise.race([waitFor(`the deletion to wait for the folder lock (${mode})`, async () => (await waiting()) >= 1), deleting]);
+        const acting = settle(mode === "create" ? folderCourse.createFolderCourse(owner, folder) : folderCourse.syncFolderCourse(owner, folder));
+        await Promise.race([waitFor(`the ${mode} to queue behind it`, async () => (await waiting()) >= 2), acting]);
+        await gate.release();
+        const deleted = await deleting;
+        ok(!deleted.error && deleted.value === true, `the deletion goes first (${mode}: ${String(deleted.error)})`);
+        const result = await acting;
+        ok(
+          result.error instanceof folderCourse.FolderCourseError && result.error.code === "folder_not_found",
+          `the ${mode} finds the folder gone (${String(result.error)})`,
+        );
+        const [graph] = await sql`select folder_id from material_topic_graphs where graph_id = ${folderGraphId(folder)}`;
+        ok(graph && graph.folder_id === null, `the graph stays, detached, for the course on it (${mode})`);
+        const after = await footprint();
+        ok(after === before, `no course, lesson or job is added from it (${mode}: ${before} → ${after})`);
+      }
     }
   } finally {
     await teardownTestDb(sql);

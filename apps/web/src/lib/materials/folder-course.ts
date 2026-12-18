@@ -118,7 +118,7 @@ async function settleFolderCourse(
 ): Promise<{ courseId: string; newCourse: Course | null; materialIds: string[] } | null> {
   const { ownerId, folderId } = input;
   await lockFolderGraphs(tx, [folderId]);
-  const record = await getMaterialGraph(folderGraphId(folderId), ownerId, tx);
+  const record = await lockedFolderGraph(tx, ownerId, folderId);
   const graph = record && await folderGraphTeachable(tx, record) ? record : null;
   const [existing] = await tx
     .select({ id: courses.id })
@@ -158,6 +158,17 @@ async function settleFolderCourse(
   return { courseId: course.id, newCourse: course, materialIds: graph.materialIds };
 }
 
+/** The folder's graph, read under the folder's graph lock (taken by the
+ * caller) after checking the folder is still there: a deletion that won the
+ * lock has detached the graph (kept for the courses on it), and a detached
+ * snapshot must not start or extend a course in the folder's name. */
+async function lockedFolderGraph(tx: DbTransaction, ownerId: string, folderId: string) {
+  const folder = await getFolder(ownerId, folderId, tx);
+  if (!folder || folder.kind !== "subject") throw new FolderCourseError("folder_not_found", "Folder not found.");
+  const record = await getMaterialGraph(folderGraphId(folderId), ownerId, tx);
+  return record && record.folderId === folderId ? record : null;
+}
+
 /** A course has started once any of its lessons has a job or left "planned". */
 async function courseStarted(tx: DbOrTx, ownerId: string, courseId: string): Promise<boolean> {
   const [job] = await tx
@@ -192,7 +203,7 @@ export async function syncFolderCourse(ownerId: string, folderId: string): Promi
   // lessons as they are then: a rebuild cannot remove concepts in between.
   const result = await getDb().transaction(async (tx) => {
     await lockFolderGraphs(tx, [folderId]);
-    const record = await getMaterialGraph(folderGraphId(folderId), ownerId, tx);
+    const record = await lockedFolderGraph(tx, ownerId, folderId);
     // The course is locked before its lessons are read and added (a deletion
     // locks the course first too).
     const [locked] = await tx

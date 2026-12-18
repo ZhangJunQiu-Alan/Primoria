@@ -83,7 +83,7 @@ describe("internal job routes", () => {
 
   it("run and sweep: measure the slice from the request's arrival, and cap an override", async () => {
     const { REQUEST_START_HEADER } = await import("../src/lib/runtime/request-start");
-    const { DEFAULT_SLICE_HARD_MS } = await import("../src/lib/jobs/executor");
+    const { DEFAULT_SLICE_HARD_MS, DEFAULT_SLICE_SOFT_MS } = await import("../src/lib/jobs/executor");
     const arrived = Date.now() - 35_000;
     const late = (path: string, method = "POST") => {
       const req = request(path, { token: SECRET, method, body: method === "GET" ? undefined : {} });
@@ -91,17 +91,35 @@ describe("internal job routes", () => {
       return req;
     };
     vi.stubEnv("PRIMORIA_JOB_SLICE_HARD_MS", "600000");
+    vi.stubEnv("PRIMORIA_JOB_SLICE_SOFT_MS", "600000");
     const run = await import("../src/app/api/internal/jobs/run/route");
     const sweep = await import("../src/app/api/internal/jobs/sweep/route");
     await run.POST(late("/api/internal/jobs/run"));
     await sweep.POST(late("/api/internal/jobs/sweep"));
     for (const [schedule] of mocks.after.mock.calls) await schedule();
-    const budgets = mocks.runExecutorInvocation.mock.calls.map(([options]) => (options as { budget: { startedAt: number; hardDeadlineAt: number; dispose(): void } }).budget);
+    const budgets = mocks.runExecutorInvocation.mock.calls.map(
+      ([options]) => (options as { budget: { startedAt: number; softDeadlineAt: number; hardDeadlineAt: number; dispose(): void } }).budget,
+    );
     expect(budgets).toHaveLength(2);
     for (const budget of budgets) {
       expect(budget.startedAt).toBe(arrived);
+      expect(budget.softDeadlineAt).toBe(arrived + DEFAULT_SLICE_SOFT_MS);
       expect(budget.hardDeadlineAt).toBe(arrived + DEFAULT_SLICE_HARD_MS);
       budget.dispose();
     }
+  });
+
+  it("a slice's soft deadline never passes the hard one, nor its default", async () => {
+    const { createSliceBudget, DEFAULT_SLICE_SOFT_MS } = await import("../src/lib/jobs/executor");
+    const deadlines = (soft: string, hard: string) => {
+      vi.stubEnv("PRIMORIA_JOB_SLICE_SOFT_MS", soft);
+      vi.stubEnv("PRIMORIA_JOB_SLICE_HARD_MS", hard);
+      const budget = createSliceBudget({ startedAt: 0 });
+      budget.dispose();
+      return [budget.softDeadlineAt, budget.hardDeadlineAt];
+    };
+    expect(deadlines("600000", "600000")).toEqual([DEFAULT_SLICE_SOFT_MS, 270_000]);
+    expect(deadlines("200000", "100000")).toEqual([100_000, 100_000]);
+    expect(deadlines("60000", "120000")).toEqual([60_000, 120_000]);
   });
 });

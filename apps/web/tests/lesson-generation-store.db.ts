@@ -496,6 +496,50 @@ async function main() {
         ok(anchorConflict === "anchor_removed", "an anchor removed meanwhile is a conflict");
       }
 
+      // A learner's mind map saves over the root their editor started from:
+      // the block keeps its other fields; a save that arrives after a later
+      // one landed (or after the map changed elsewhere) is refused; a retry
+      // of a save that landed succeeds without writing again; jsonb's key
+      // order is no difference; a block turned into another type is refused.
+      {
+        const { ownerId, courseId, first } = await twoLessonCourse();
+        const original = { id: "r", topic: "Waves" };
+        const a = { id: "r", topic: "Waves", children: [{ id: "a", topic: "A" }] };
+        const b = { id: "r", topic: "Waves", children: [{ id: "a", topic: "A" }, { id: "b", topic: "B" }] };
+        await sql`update lessons set status = 'generated', blocks = ${sql.json([
+          { id: "mm", type: "mind_map", title: "Map", conceptIds: ["c1"], pedagogicalRole: "consolidate", root: original },
+        ])} where id = ${first}`;
+        const stored = async () => {
+          const [row] = await sql`select blocks, version from lessons where id = ${first}`;
+          return { block: (row.blocks as Record<string, unknown>[])[0], version: row.version as number };
+        };
+        const save = (root: unknown, base: unknown) => courses.saveMindMapRoot(courseId, "mm", { root: root as never, base }, ownerId);
+
+        const savedA = await save(a, original);
+        const afterA = await stored();
+        ok(savedA.ok && savedA.block.title === "Map", "the save answers with the whole block");
+        ok(
+          afterA.block.title === "Map" && afterA.block.pedagogicalRole === "consolidate" && JSON.stringify(afterA.block.conceptIds) === '["c1"]'
+            && JSON.stringify(afterA.block.root) === JSON.stringify(a),
+          `the block keeps its other fields (${JSON.stringify(afterA.block)})`,
+        );
+        const savedB = await save(b, a);
+        ok(savedB.ok, "the next save, from the root the first one stored, lands");
+        const lateA = await save({ ...a, topic: "Waves (late)" }, original);
+        ok(!lateA.ok && lateA.reason === "stale", `a save from an older root arriving late is refused (${JSON.stringify(lateA)})`);
+        const afterB = await stored();
+        ok(JSON.stringify(afterB.block.root) === JSON.stringify(b), "the later map stays");
+        const retry = await save(b, a);
+        ok(retry.ok && (await stored()).version === afterB.version, "a retry of a save that landed succeeds and writes nothing");
+        const reordered = { children: [{ topic: "B", id: "b" }, { topic: "A", id: "a" }].reverse(), topic: "Waves", id: "r" };
+        const c = { ...b, topic: "Waves and tides" };
+        ok((await save(c, reordered)).ok, "a base whose keys come in another order still matches");
+        await sql`update lessons set blocks = ${sql.json([{ id: "mm", type: "text", content: "Now text" }])} where id = ${first}`;
+        const turned = await save({ ...c, topic: "After" }, c);
+        ok(!turned.ok && turned.reason === "not_mind_map", `a block that is no longer a mind map is refused (${JSON.stringify(turned)})`);
+        ok((await stored()).block.type === "text", "and stays as it is");
+      }
+
       // Publication racing archive of the same course: both apply, no deadlock.
       {
         let failures = 0;

@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import type { CodeBlock, Course, CourseBlock, CourseSummary, Lesson, LessonProgress, LessonRole, LessonStatus } from "./types";
+import type { CodeBlock, Course, CourseBlock, MindMapBlock, MindMapNode, CourseSummary, Lesson, LessonProgress, LessonRole, LessonStatus } from "./types";
 import { summarizeCourse } from "./types";
 import { findCourseCoverUrls } from "./course-cover-lookup";
 import { getCurrentUser } from "../auth/session";
@@ -100,6 +101,46 @@ export async function saveCodeBlockSource(
     );
   });
   return saved ? { ok: true, course: saved } : { ok: false, reason };
+}
+
+/** Save a learner's mind map over the one they edited: `base` is the root
+ * their editor last knew the server to hold. The block keeps its other fields;
+ * it is written only while it is still a mind map whose root is `base` (a
+ * save that arrives after a later one, or after the map changed elsewhere,
+ * is refused as stale). A root already stored as given is a success. */
+export async function saveMindMapRoot(
+  courseId: string,
+  blockId: string,
+  input: { root: MindMapNode; base: unknown },
+  ownerId?: string | null,
+): Promise<{ ok: true; block: MindMapBlock } | { ok: false; reason: "not_found" | "not_mind_map" | "stale" }> {
+  let reason: "not_found" | "not_mind_map" | "stale" = "not_found";
+  let block: MindMapBlock | null = null;
+  await editCourseLessons(courseId, ownerId, (course) => {
+    const existing = course.lessons.flatMap((lesson) => lesson.blocks ?? []).find((candidate) => candidate.id === blockId);
+    if (!existing) return null;
+    if (existing.type !== "mind_map") {
+      reason = "not_mind_map";
+      return null;
+    }
+    const current = existing as MindMapBlock;
+    if (isDeepStrictEqual(current.root ?? null, input.root)) {
+      block = current;
+      return null;
+    }
+    if (!isDeepStrictEqual(current.root ?? null, input.base ?? null)) {
+      reason = "stale";
+      return null;
+    }
+    const next: MindMapBlock = { ...current, root: input.root };
+    block = next;
+    return course.lessons.map((lesson) =>
+      lesson.blocks?.some((candidate) => candidate.id === blockId)
+        ? bumpLesson({ ...lesson, blocks: lesson.blocks.map((candidate) => (candidate.id === blockId ? next : candidate)) })
+        : lesson,
+    );
+  });
+  return block ? { ok: true, block } : { ok: false, reason };
 }
 
 /** Insert after the block `afterBlockId` (resolved in the course as it is

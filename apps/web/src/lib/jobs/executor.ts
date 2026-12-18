@@ -36,7 +36,7 @@ function positiveIntEnv(name: string, fallback: number) {
  * outcomes and hand over. */
 export function createSliceBudget({ startedAt }: { startedAt?: number } = {}): ExecutionBudget {
   const hardMs = Math.min(positiveIntEnv("PRIMORIA_JOB_SLICE_HARD_MS", DEFAULT_SLICE_HARD_MS), DEFAULT_SLICE_HARD_MS);
-  const softMs = Math.min(positiveIntEnv("PRIMORIA_JOB_SLICE_SOFT_MS", DEFAULT_SLICE_SOFT_MS), hardMs);
+  const softMs = Math.min(positiveIntEnv("PRIMORIA_JOB_SLICE_SOFT_MS", DEFAULT_SLICE_SOFT_MS), DEFAULT_SLICE_SOFT_MS, hardMs);
   return createExecutionBudget({ softMs, hardMs, ...(startedAt !== undefined ? { startedAt } : {}) });
 }
 

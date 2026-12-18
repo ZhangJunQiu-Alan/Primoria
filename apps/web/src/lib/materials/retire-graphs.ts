@@ -67,11 +67,18 @@ async function retireGraph({ graphId, ownerId, folderId }: Candidate): Promise<b
   });
 }
 
-/** Retire up to `limit` graphs that teach nothing; returns how many were. */
-export async function retireUnteachableMaterialGraphs(limit = 50): Promise<number> {
+/** Retire up to `limit` graphs that teach nothing, each started only while
+ * `canStart()` allows. `done`: none is left (a full batch, or one cut short,
+ * may have more). */
+export async function retireUnteachableMaterialGraphs({
+  limit = 50,
+  canStart = () => true,
+}: { limit?: number; canStart?: () => boolean } = {}): Promise<{ retired: number; done: boolean }> {
+  const candidates = await listCandidates(limit);
   let retired = 0;
-  for (const candidate of await listCandidates(limit)) {
+  for (const candidate of candidates) {
+    if (!canStart()) return { retired, done: false };
     if (await retireGraph(candidate)) retired += 1;
   }
-  return retired;
+  return { retired, done: candidates.length < limit };
 }

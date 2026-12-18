@@ -7,14 +7,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   saveCodeBlockSource: vi.fn(),
-  updateBlock: vi.fn(),
+  saveMindMapRoot: vi.fn(),
   getCourse: vi.fn(),
   byteStream: vi.fn(),
 }));
 
 vi.mock("@/lib/courses/store", () => ({
   saveCodeBlockSource: state.saveCodeBlockSource,
-  updateBlock: state.updateBlock,
+  saveMindMapRoot: state.saveMindMapRoot,
   getCourse: state.getCourse,
   archiveCourse: vi.fn(),
   unarchiveCourse: vi.fn(),
@@ -33,7 +33,10 @@ const quoteHeavy = (chars: number) => '"\\\n'.repeat(Math.ceil(chars / 3)).slice
 
 beforeEach(() => {
   state.saveCodeBlockSource.mockReset().mockResolvedValue({ ok: true, course: {} });
-  state.updateBlock.mockReset().mockResolvedValue({});
+  state.saveMindMapRoot.mockReset().mockImplementation(async (_course: string, blockId: string, { root }: { root: unknown }) => ({
+    ok: true,
+    block: { id: blockId, type: "mind_map", title: "Map", root },
+  }));
   state.getCourse.mockReset();
   state.byteStream.mockClear();
 });
@@ -60,17 +63,37 @@ describe("saving a block", () => {
     const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
     const { MAX_MIND_MAP_BYTES, mindMapBytes } = await import("../src/lib/courses/block-limits");
     const root = { id: "r", label: "x".repeat(MAX_MIND_MAP_BYTES), children: [] };
-    expect((await PATCH(patch({ type: "mind_map", root }), params)).status).toBe(413);
-    expect(state.updateBlock).not.toHaveBeenCalled();
+    expect((await PATCH(patch({ type: "mind_map", root, base: null }), params)).status).toBe(413);
+    expect(state.saveMindMapRoot).not.toHaveBeenCalled();
     // Chinese text: three bytes a character, so far fewer characters fit.
     const sized = (chars: number) => ({ id: "r", topic: "字".repeat(chars), children: [] });
     const fits = Math.floor((MAX_MIND_MAP_BYTES - mindMapBytes(sized(0))) / 3);
     expect(mindMapBytes(sized(fits))).toBeLessThanOrEqual(MAX_MIND_MAP_BYTES);
     expect(mindMapBytes(sized(fits + 1))).toBeGreaterThan(MAX_MIND_MAP_BYTES);
     expect(JSON.stringify(sized(fits + 1)).length).toBeLessThan(MAX_MIND_MAP_BYTES);
-    expect((await PATCH(patch({ type: "mind_map", root: sized(fits + 1) }), params)).status).toBe(413);
-    expect((await PATCH(patch({ type: "mind_map", root: sized(fits) }), params)).status).toBe(200);
-    expect(state.updateBlock).toHaveBeenCalledTimes(1);
+    expect((await PATCH(patch({ type: "mind_map", root: sized(fits + 1), base: null }), params)).status).toBe(413);
+    expect((await PATCH(patch({ type: "mind_map", root: sized(fits), base: null }), params)).status).toBe(200);
+    expect(state.saveMindMapRoot).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a mind map only from the root it started from, as Postgres stores it", async () => {
+    const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    const root = { id: "r", topic: "Waves\u0000", children: [] };
+    expect((await PATCH(patch({ type: "mind_map", root }), params)).status).toBe(400);
+    expect((await PATCH(patch({ type: "mind_map", root: "Waves", base: null }), params)).status).toBe(400);
+    expect(state.saveMindMapRoot).not.toHaveBeenCalled();
+
+    const saved = await PATCH(patch({ type: "mind_map", root, base: { id: "r", topic: "Old" } }), params);
+    expect(saved.status).toBe(200);
+    expect(state.saveMindMapRoot).toHaveBeenCalledWith("c1", "b1", { root: { id: "r", topic: "Waves", children: [] }, base: { id: "r", topic: "Old" } }, "u1");
+    expect(await saved.json()).toMatchObject({ ok: true, block: { title: "Map", root: { topic: "Waves" } } });
+
+    for (const [reason, status, code] of [["stale", 409, "stale"], ["not_mind_map", 409, "block_changed"], ["not_found", 404, undefined]] as const) {
+      state.saveMindMapRoot.mockResolvedValueOnce({ ok: false, reason });
+      const refused = await PATCH(patch({ type: "mind_map", root, base: null }), params);
+      expect(refused.status).toBe(status);
+      if (code) expect(await refused.json()).toMatchObject({ code });
+    }
   });
 });
 

@@ -42,7 +42,13 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   worksheet block renderers.
 - Natural-language course block rewrite, add, transform, remove, and move via
   owner-scoped Web APIs; selected text can narrow a rewrite. Code and mind-map
-  edits persist. Python/JavaScript run in a browser Web Worker with an execution
+  edits persist. A mind map saves one change at a time, each from the root the
+  server last stored (it refuses a save made from an older root, or for a block
+  that is no longer a mind map, with 409, and keeps the block's other fields);
+  leaving the step saves the last edit at once, a draft that did not save is
+  kept for when the step opens again, the reader's course gets each saved
+  block, and closing the page with a change not saved asks first. The editor
+  says when a change was too large, refused or failed. Python/JavaScript run in a browser Web Worker with an execution
   timeout; Python loads Pyodide separately from that execution budget.
 - Course library search, status filters, sorting, pagination, generation status,
   course deletion, and share management.
