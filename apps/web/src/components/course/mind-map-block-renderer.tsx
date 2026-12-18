@@ -1,8 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import type { MindMapBlock, MindMapNode } from "@/lib/courses/types";
+import { MAX_MIND_MAP_BYTES, mindMapBytes } from "@/lib/courses/block-limits";
 import { loadBrowserScript } from "@/lib/browser-script-loader";
+import { useT } from "@/lib/i18n/client";
+
+/** The latest change's save: an unsaved map says so until a later change saves. */
+type SaveState = "saved" | "too_large" | "failed";
 
 type MindElixirInstance = {
   init: () => void;
@@ -45,6 +50,11 @@ export function MindMapBlockRenderer({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blockIdRef = useRef(block.id);
   const courseIdRef = useRef(courseId);
+  // Only the latest change's answer counts: an earlier save answering late
+  // neither clears nor sets the state.
+  const saveSeqRef = useRef(0);
+  const [saveState, setSaveState] = useState<SaveState>("saved");
+  const t = useT().course;
 
   useEffect(() => {
     blockIdRef.current = block.id;
@@ -55,11 +65,24 @@ export function MindMapBlockRenderer({
     const cId = courseIdRef.current;
     const bId = blockIdRef.current;
     if (!cId) return;
+    const seq = ++saveSeqRef.current;
+    if (mindMapBytes(root) > MAX_MIND_MAP_BYTES) {
+      setSaveState("too_large");
+      return;
+    }
     fetch(`/api/courses/${cId}/blocks/${bId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ type: "mind_map", root }),
-    }).catch(() => {});
+    }).then(
+      (response) => {
+        if (seq !== saveSeqRef.current) return;
+        setSaveState(response.ok ? "saved" : response.status === 413 ? "too_large" : "failed");
+      },
+      () => {
+        if (seq === saveSeqRef.current) setSaveState("failed");
+      },
+    );
   }, []);
 
   const scheduleSave = useCallback(() => {
@@ -100,10 +123,15 @@ export function MindMapBlockRenderer({
   }, []);
 
   return (
-    <div
-      ref={containerRef}
-      className="course-mind-map-container"
-      style={{ width: "100%", height: 420 }}
-    />
+    <>
+      <div
+        ref={containerRef}
+        className="course-mind-map-container"
+        style={{ width: "100%", height: 420 }}
+      />
+      <p className="course-mind-map-save" role="status" aria-live="polite">
+        {saveState === "too_large" ? t.mindMapTooLarge : saveState === "failed" ? t.mindMapSaveFailed : null}
+      </p>
+    </>
   );
 }

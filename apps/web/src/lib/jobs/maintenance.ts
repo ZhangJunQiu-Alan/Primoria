@@ -10,6 +10,7 @@ import { compactFinishedTutorRuns, pruneTutorRuns, recoverStaleTutorRuns, resolv
 import { runWithBudget, type ExecutionBudget } from "../runtime/budget";
 import { pruneChatAttachments } from "../chat-attachments/store";
 import { pruneStaleUploadParts } from "../uploads/parts";
+import { retireUnteachableMaterialGraphs } from "../materials/retire-graphs";
 import { jobLog } from "./log";
 
 // Periodic upkeep that the old long-running workers did on timers. Runs at the
@@ -18,6 +19,7 @@ import { jobLog } from "./log";
 const RECONCILE_BATCH_SIZE = 100;
 const EXTRACTOR_RECONCILE_INTERVAL_SECONDS = 15 * 60;
 const TUTOR_RUN_PRUNE_INTERVAL_SECONDS = 24 * 60 * 60;
+const GRAPH_RETIRE_INTERVAL_SECONDS = 24 * 60 * 60;
 /** A course build after an expired onboarding intake is only started with
  * this much budget left (positioning + outline). */
 const COURSE_BUILD_BUDGET_MS = 200_000;
@@ -112,6 +114,13 @@ export async function runMaintenance({ budget, holder }: { budget: ExecutionBudg
   await step("agentRun.prune", async () => {
     if (!(await claimPeriodicSlot("agent-run-prune", TUTOR_RUN_PRUNE_INTERVAL_SECONDS, holder))) return "skipped";
     await pruneTutorRuns(resolveRunRetentionDays());
+  });
+
+  // Graphs the previous runtime kept teaching nothing lose the lessons that
+  // can no longer be written (see retire-graphs.ts).
+  await step("materialGraphs.retire", async () => {
+    if (!(await claimPeriodicSlot("material-graph-retire", GRAPH_RETIRE_INTERVAL_SECONDS, holder))) return "skipped";
+    await retireUnteachableMaterialGraphs(RECONCILE_BATCH_SIZE);
   });
 
   await step("extractor.reconcile", async () => {

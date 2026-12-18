@@ -73,9 +73,10 @@ export const MAX_CONTEXT_FIELD_CHARS = 20_000;
 
 export function clipContextText(text: string | undefined | null): string | undefined {
   if (text == null) return undefined;
-  return text.length > MAX_CONTEXT_FIELD_CHARS
-    ? `${text.slice(0, MAX_CONTEXT_FIELD_CHARS)}\n…[${(text.length - MAX_CONTEXT_FIELD_CHARS).toLocaleString("en")} more characters not shown]`
-    : text;
+  if (text.length <= MAX_CONTEXT_FIELD_CHARS) return text;
+  // Never split a surrogate pair (a lone half is not storable as jsonb).
+  const end = /[\uD800-\uDBFF]/.test(text[MAX_CONTEXT_FIELD_CHARS - 1]) ? MAX_CONTEXT_FIELD_CHARS - 1 : MAX_CONTEXT_FIELD_CHARS;
+  return `${text.slice(0, end)}\n…[${(text.length - end).toLocaleString("en")} more characters not shown]`;
 }
 
 export function buildCourseContext(

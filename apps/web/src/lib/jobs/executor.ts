@@ -29,12 +29,15 @@ function positiveIntEnv(name: string, fallback: number) {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
-/** Budget for one executor invocation. Defaults leave 30 s of the 300 s
- * function limit to record outcomes and hand over. */
-export function createSliceBudget(): ExecutionBudget {
-  const hardMs = positiveIntEnv("PRIMORIA_JOB_SLICE_HARD_MS", DEFAULT_SLICE_HARD_MS);
+/** Budget for one executor invocation, measured from the request's arrival
+ * (`startedAt`, the proxy's stamp; now when absent), so time spent before the
+ * handler ran is not counted twice against the 300 s function limit. The
+ * defaults, also the most an override may set, leave 30 s of it to record
+ * outcomes and hand over. */
+export function createSliceBudget({ startedAt }: { startedAt?: number } = {}): ExecutionBudget {
+  const hardMs = Math.min(positiveIntEnv("PRIMORIA_JOB_SLICE_HARD_MS", DEFAULT_SLICE_HARD_MS), DEFAULT_SLICE_HARD_MS);
   const softMs = Math.min(positiveIntEnv("PRIMORIA_JOB_SLICE_SOFT_MS", DEFAULT_SLICE_SOFT_MS), hardMs);
-  return createExecutionBudget({ softMs, hardMs });
+  return createExecutionBudget({ softMs, hardMs, ...(startedAt !== undefined ? { startedAt } : {}) });
 }
 
 export function newExecutorWorkerId() {

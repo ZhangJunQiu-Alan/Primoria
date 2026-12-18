@@ -8732,6 +8732,8 @@ cpk-web-inspector {
 }
 
 .course-mind-map-container me-main { background: var(--paper, var(--paper)); }
+.course-mind-map-save { margin: 0.5rem 0 0; font-size: 0.875rem; color: var(--color-text-danger); }
+.course-mind-map-save:empty { display: none; }
 
 .course-quiz { display: flex; flex-direction: column; gap: 20px; }
 

@@ -4,6 +4,7 @@ import { isJobQueueName } from "@/lib/jobs/handlers";
 import { isJobDispatchEnabled, jobDispatchDisabledResponse } from "@/lib/jobs/dispatch";
 import { createSliceBudget } from "@/lib/jobs/executor";
 import { runExecutorInvocation } from "@/lib/jobs/invocation";
+import { parseRequestStart, REQUEST_START_HEADER } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ async function readKick(request: Request): Promise<{ queue?: unknown; reason?: u
 export async function POST(request: Request) {
   if (!authenticateInternalRequest(request)) return internalNotFound();
   if (!isJobDispatchEnabled()) return jobDispatchDisabledResponse();
-  const budget = createSliceBudget();
+  const budget = createSliceBudget({ startedAt: parseRequestStart(request.headers.get(REQUEST_START_HEADER)) });
   const kick = await readKick(request);
   const preferredQueue = isJobQueueName(kick.queue) ? kick.queue : undefined;
   const reason = typeof kick.reason === "string" ? kick.reason.slice(0, 64) : "kick";

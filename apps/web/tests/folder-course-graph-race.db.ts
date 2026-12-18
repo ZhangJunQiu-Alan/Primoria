@@ -1163,6 +1163,41 @@ async function main() {
       const progress = await (await progressJob(owner, courseId, first.id, [{ conceptId: (first.concept_ids as string[])[0], correct: false }]))();
       ok(!progress.error && progress.decision?.kind === "remediation", `a weak concept is remediated from it (${String(progress.error)}: ${progress.decision?.kind})`);
     }
+
+    // ── 25. Upkeep retires the graphs the previous runtime kept teaching
+    //    nothing (14, 14b, 14c above): their courses lose the lessons that
+    //    can no longer be written and keep the generated ones, so the course
+    //    reads as finished once those are; a graph that teaches is untouched.
+    {
+      const { retireUnteachableMaterialGraphs } = await import("../src/lib/materials/retire-graphs");
+      const { getCourse } = await import("../src/lib/courses/store");
+      const { summarizeCourse, currentCourseLesson } = await import("../src/lib/courses/types");
+      const lessonsOf = (owner: string) => sql`select l.status from lessons l join courses c on c.id = l.course_id where c.owner_id = ${owner}`;
+      const [legacy] = await sql`select id from courses where owner_id = 'fc_owner_13'`;
+      ok((await lessonsOf("fc_owner_13")).some((row) => row.status === "planned"), "the legacy course still lists lessons not written");
+      // A folder course, and a detached graph that still teaches (24).
+      const teachableBefore = [(await lessonsOf("fc21_owner")).length, (await lessonsOf("fc24_owner")).length];
+
+      const retired = await retireUnteachableMaterialGraphs();
+      ok(retired >= 3, `the legacy graphs are retired (${retired})`);
+      for (const owner of ["fc_owner_13", "fc_owner_14c_old", "fc_owner_14c_oldref"]) {
+        const left = await lessonsOf(owner);
+        ok(left.length > 0 && left.every((row) => row.status === "generated"), `only generated lessons stay (${owner}: ${left.map((row) => row.status).join(",")})`);
+      }
+      ok(
+        (await countOf(sql`select count(*)::int as n from material_topic_graphs where owner_id in ('fc_owner_13', 'fc_owner_14c_old', 'fc_owner_14c_oldref') and jsonb_array_length(material_ids) > 0`)) === 0,
+        "their graphs' file lists are emptied",
+      );
+      const teachableAfter = [(await lessonsOf("fc21_owner")).length, (await lessonsOf("fc24_owner")).length];
+      ok(teachableAfter.join() === teachableBefore.join(), `courses on graphs that teach keep their outline (${teachableBefore.join()} → ${teachableAfter.join()})`);
+
+      await sql`update lessons set progress = 'completed' where course_id = ${legacy.id}`;
+      const course = await getCourse(legacy.id, "fc_owner_13");
+      const summary = summarizeCourse(course!);
+      ok(summary.lessons.every((lesson) => lesson.progress === "completed"), "the course reads as finished");
+      ok(summary.currentLesson?.status === "generated" && currentCourseLesson(course!)?.status === "generated", "and resumes on a written lesson");
+      ok((await retireUnteachableMaterialGraphs()) === 0, "a second run finds nothing left to retire");
+    }
   } finally {
     await teardownTestDb(sql);
   }

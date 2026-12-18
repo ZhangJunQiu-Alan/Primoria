@@ -11,7 +11,7 @@ users/identities/sessions; no Supabase browser SDK or Supabase Auth is used.
 | Piece | Where | Notes |
 |---|---|---|
 | Pages, API routes, tutor | Vercel functions, `sin1` | fluid compute, `maxDuration` 300 s on long routes |
-| Background jobs | `POST /api/internal/jobs/run` | kicked by every enqueue; slices of ≤ 270 s |
+| Background jobs | `POST /api/internal/jobs/run` | kicked by every enqueue; slices of ≤ 270 s from the request's arrival |
 | Safety-net sweep | `/api/internal/jobs/sweep` | Supabase Cron every minute (only when needed), Vercel Cron daily |
 | Database | Supabase Transaction pooler (6543) | runtime role `primoria_runtime` |
 | Migrations | developer machine | migration role `primoria_migrator`, Session pooler (5432) |
@@ -19,7 +19,8 @@ users/identities/sessions; no Supabase browser SDK or Supabase Auth is used.
 
 Platform limits that shape the code: a request body is at most 4.5 MB (files
 are uploaded in parts; a saved code block is capped at 100,000 characters, a
-mind map at 200 KB, and each text field of the course Tutor's context at
+mind map at 200 KB of UTF-8 (the editor says when a change was not saved), and
+each text field of the course Tutor's context at
 20,000), so is a buffered response (file bytes are streamed, and so is any
 whole-course JSON past 1 MB: `jsonResponse`);
 a function lives at most 300 s, counted from the request's arrival, which the

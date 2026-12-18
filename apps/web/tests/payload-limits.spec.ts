@@ -44,7 +44,8 @@ describe("saving a block", () => {
   const params = { params: Promise.resolve({ id: "c1", blockId: "b1" }) };
 
   it("refuses code past the cap with 413 and saves code within it", async () => {
-    const { PATCH, MAX_CODE_BLOCK_CHARS } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    const { MAX_CODE_BLOCK_CHARS } = await import("../src/lib/courses/block-limits");
     const tooLong = await PATCH(patch({ type: "code", code: "x".repeat(MAX_CODE_BLOCK_CHARS + 1) }), params);
     expect(tooLong.status).toBe(413);
     expect(await tooLong.json()).toMatchObject({ code: "too_large" });
@@ -55,11 +56,21 @@ describe("saving a block", () => {
     expect(state.saveCodeBlockSource).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a mind map past the cap", async () => {
-    const { PATCH, MAX_MIND_MAP_BYTES } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+  it("refuses a mind map past the cap, counted in UTF-8 bytes", async () => {
+    const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    const { MAX_MIND_MAP_BYTES, mindMapBytes } = await import("../src/lib/courses/block-limits");
     const root = { id: "r", label: "x".repeat(MAX_MIND_MAP_BYTES), children: [] };
     expect((await PATCH(patch({ type: "mind_map", root }), params)).status).toBe(413);
     expect(state.updateBlock).not.toHaveBeenCalled();
+    // Chinese text: three bytes a character, so far fewer characters fit.
+    const sized = (chars: number) => ({ id: "r", topic: "字".repeat(chars), children: [] });
+    const fits = Math.floor((MAX_MIND_MAP_BYTES - mindMapBytes(sized(0))) / 3);
+    expect(mindMapBytes(sized(fits))).toBeLessThanOrEqual(MAX_MIND_MAP_BYTES);
+    expect(mindMapBytes(sized(fits + 1))).toBeGreaterThan(MAX_MIND_MAP_BYTES);
+    expect(JSON.stringify(sized(fits + 1)).length).toBeLessThan(MAX_MIND_MAP_BYTES);
+    expect((await PATCH(patch({ type: "mind_map", root: sized(fits + 1) }), params)).status).toBe(413);
+    expect((await PATCH(patch({ type: "mind_map", root: sized(fits) }), params)).status).toBe(200);
+    expect(state.updateBlock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -74,6 +85,16 @@ describe("the course Tutor's context", () => {
     const request = JSON.stringify({ context: { value: JSON.stringify(context) } });
     expect(request.length).toBeLessThan(40 * MAX_CONTEXT_FIELD_CHARS);
     expect((context.selectedBlock as { code: string }).code).toContain("more characters not shown");
+  });
+
+  it("never splits a character made of two UTF-16 units at the clip", async () => {
+    const { clipContextText, MAX_CONTEXT_FIELD_CHARS } = await import("../src/components/course/course-tutor-context");
+    const text = `${"a".repeat(MAX_CONTEXT_FIELD_CHARS - 1)}🎓xyz`;
+    const clipped = clipContextText(text)!;
+    expect(clipped.isWellFormed()).toBe(true);
+    expect(clipped.startsWith("a".repeat(MAX_CONTEXT_FIELD_CHARS - 1))).toBe(true);
+    expect(clipped).toContain("[5 more characters not shown]");
+    expect(clipContextText(`${"a".repeat(MAX_CONTEXT_FIELD_CHARS - 2)}🎓xyz`)!.startsWith(`${"a".repeat(MAX_CONTEXT_FIELD_CHARS - 2)}🎓`)).toBe(true);
   });
 });
 

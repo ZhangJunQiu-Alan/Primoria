@@ -80,4 +80,28 @@ describe("internal job routes", () => {
     expect(mocks.after).not.toHaveBeenCalled();
     expect(mocks.runExecutorInvocation).not.toHaveBeenCalled();
   });
+
+  it("run and sweep: measure the slice from the request's arrival, and cap an override", async () => {
+    const { REQUEST_START_HEADER } = await import("../src/lib/runtime/request-start");
+    const { DEFAULT_SLICE_HARD_MS } = await import("../src/lib/jobs/executor");
+    const arrived = Date.now() - 35_000;
+    const late = (path: string, method = "POST") => {
+      const req = request(path, { token: SECRET, method, body: method === "GET" ? undefined : {} });
+      req.headers.set(REQUEST_START_HEADER, String(arrived));
+      return req;
+    };
+    vi.stubEnv("PRIMORIA_JOB_SLICE_HARD_MS", "600000");
+    const run = await import("../src/app/api/internal/jobs/run/route");
+    const sweep = await import("../src/app/api/internal/jobs/sweep/route");
+    await run.POST(late("/api/internal/jobs/run"));
+    await sweep.POST(late("/api/internal/jobs/sweep"));
+    for (const [schedule] of mocks.after.mock.calls) await schedule();
+    const budgets = mocks.runExecutorInvocation.mock.calls.map(([options]) => (options as { budget: { startedAt: number; hardDeadlineAt: number; dispose(): void } }).budget);
+    expect(budgets).toHaveLength(2);
+    for (const budget of budgets) {
+      expect(budget.startedAt).toBe(arrived);
+      expect(budget.hardDeadlineAt).toBe(arrived + DEFAULT_SLICE_HARD_MS);
+      budget.dispose();
+    }
+  });
 });

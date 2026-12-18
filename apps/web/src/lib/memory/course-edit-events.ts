@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { getCurrentUser } from "../auth/session";
 import { getDb, hasDatabaseUrl } from "../db/client";
+import { storableJson, storableString } from "../db/storable";
 import { courseEditEvents } from "../db/schema";
 import type { CourseBlock } from "../courses/types";
 
@@ -47,10 +48,12 @@ export async function recordCourseEditEvent(input: CourseEditEventInput): Promis
     courseId: input.courseId,
     lessonId: input.lessonId ?? null,
     blockId: input.blockId,
-    instruction: input.instruction,
-    beforeBlock,
-    afterBlock,
-    metadata: input.metadata ?? null,
+    // Text the learner selected or typed can hold what jsonb and text
+    // columns refuse (a lone surrogate half, NUL).
+    instruction: storableString(input.instruction),
+    beforeBlock: storableJson(beforeBlock),
+    afterBlock: storableJson(afterBlock),
+    metadata: storableJson(input.metadata ?? null),
     createdAt,
   });
 

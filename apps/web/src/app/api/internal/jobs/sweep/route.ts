@@ -3,6 +3,7 @@ import { authenticateInternalRequest, internalNotFound } from "@/lib/internal/au
 import { isJobDispatchEnabled, jobDispatchDisabledResponse } from "@/lib/jobs/dispatch";
 import { createSliceBudget } from "@/lib/jobs/executor";
 import { runExecutorInvocation } from "@/lib/jobs/invocation";
+import { parseRequestStart, REQUEST_START_HEADER } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export const maxDuration = 300;
 function sweep(request: Request, source: string) {
   if (!authenticateInternalRequest(request, { allowVercelCron: true })) return internalNotFound();
   if (!isJobDispatchEnabled()) return jobDispatchDisabledResponse();
-  const budget = createSliceBudget();
+  const budget = createSliceBudget({ startedAt: parseRequestStart(request.headers.get(REQUEST_START_HEADER)) });
   after(() => runExecutorInvocation({ budget, reason: source, maintenance: true }));
   return NextResponse.json({ accepted: true }, { status: 202, headers: { "Cache-Control": "no-store" } });
 }
