@@ -3,13 +3,16 @@ import { z } from "zod";
 
 import { requireConfiguredAuthUser } from "@/lib/auth/guard";
 import { FolderInputError, reorderFolder } from "@/lib/materials/folders";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const OrderSchema = z.object({ materialIds: z.array(z.string().min(1).max(64)).max(500) }).strict();
 
 // Manual lecture order: the learner's order wins over filename and AI ordering.
-export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePut(request: Request, context: { params: Promise<{ id: string }> }) {
   const { denied, user } = await requireConfiguredAuthUser("folders");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -25,3 +28,6 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     return NextResponse.json({ error: "Reorder failed. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const PUT = withRequestBudget(handlePut);

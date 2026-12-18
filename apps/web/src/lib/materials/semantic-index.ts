@@ -1,4 +1,4 @@
-import { after } from "next/server";
+import { runAfterResponse } from "@/lib/runtime/background";
 import { sql } from "drizzle-orm";
 
 import { getDb } from "../db/client";
@@ -81,15 +81,9 @@ export async function indexMaterialChunks(
  * is configured. Outside a request scope (scripts, tests) it does nothing. */
 export function scheduleMaterialIndexing(ownerId: string, materialIds: string[]): void {
   if (materialIds.length === 0 || !isKnowledgeGraphEmbeddingConfigured()) return;
-  try {
-    after(() =>
-      indexMaterialChunks({ ownerId, materialIds }).catch((error) => {
-        console.warn("[materials] semantic indexing failed:", error instanceof Error ? error.message : error);
-      }),
-    );
-  } catch {
-    // no request scope
-  }
+  // A pass cut short by its budget keeps the batches it wrote; retrieval
+  // schedules another pass while chunks remain unindexed.
+  runAfterResponse("materials.semantic_index", () => indexMaterialChunks({ ownerId, materialIds }));
 }
 
 export type VectorHit = MaterialChunkRef & { similarity: number };

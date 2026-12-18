@@ -2,13 +2,13 @@
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowIcon } from "@/components/arrow-icon";
 import { CourseCover } from "@/components/library/course-cover";
-import { BlockRenderer } from "./block-renderer";
+import { BlockRenderer, type PracticeState } from "./block-renderer";
 import type { LessonConceptView } from "@/lib/courses/lesson-concepts";
 import type { CourseAISelectedTextContext } from "./course-ai-assistant-panel";
 import { useLessonGenerationJobs } from "@/hooks/use-lesson-generation-jobs";
@@ -125,11 +125,21 @@ function CourseLessonPendingState({
 //   • course_complete — congratulate and return home.
 // Closing the popup counts as declining remediation (dismiss). Every resolution
 // refreshes the course so the next/remediation lesson surfaces in the outline.
-function LearningProgressPopup({ courseId, onResolved }: { courseId: string; onResolved: () => Promise<void> | void }) {
+function LearningProgressPopup({
+  courseId,
+  onResolved,
+  onCourseRemoved,
+}: {
+  courseId: string;
+  onResolved: () => Promise<void> | void;
+  /** The course is gone (404): the reader says so instead of the popup. */
+  onCourseRemoved: () => void;
+}) {
   const router = useRouter();
   const t = useT().course;
   const { pending, resolving, resolveError, resolve } = useLearningProgressRecommendation(courseId);
   const [generatingLessonId, setGeneratingLessonId] = useState<string | null>(null);
+  const [remediationUnavailable, setRemediationUnavailable] = useState(false);
   const popupDialogRef = useRef<HTMLDivElement | null>(null);
   const popupPrimaryRef = useRef<HTMLButtonElement | null>(null);
   const decision = pending?.decision ?? null;
@@ -143,9 +153,24 @@ function LearningProgressPopup({ courseId, onResolved }: { courseId: string; onR
     const tick = async () => {
       try {
         const res = await fetch(`/api/courses/${courseId}`, { cache: "no-store" });
+        if (res.status === 404) {
+          if (!cancelled) {
+            setGeneratingLessonId(null);
+            onCourseRemoved();
+          }
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { course?: { lessons?: { id: string; status: string }[] } };
         const lesson = data.course?.lessons?.find((l) => l.id === generatingLessonId);
+        // Gone (its lecture was deleted) or back to planned (generation
+        // failed): stop waiting and say so instead of spinning forever.
+        if ((!lesson || lesson.status === "planned") && !cancelled) {
+          setGeneratingLessonId(null);
+          setRemediationUnavailable(true);
+          await onResolved();
+          return;
+        }
         if (lesson?.status === "generated" && !cancelled) {
           const generatedLessonId = generatingLessonId;
           setGeneratingLessonId(null);
@@ -162,7 +187,7 @@ function LearningProgressPopup({ courseId, onResolved }: { courseId: string; onR
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [generatingLessonId, courseId, onResolved, router]);
+  }, [generatingLessonId, courseId, onResolved, onCourseRemoved, router]);
 
   const goHome = () => router.push("/");
 
@@ -214,6 +239,25 @@ function LearningProgressPopup({ courseId, onResolved }: { courseId: string; onR
     initialFocusRef: generatingLessonId ? undefined : popupPrimaryRef,
     onEscape: generatingLessonId ? undefined : () => void closePopup(),
   });
+
+  if (remediationUnavailable) {
+    return (
+      <div className="lesson-dialog-backdrop" role="dialog" aria-modal="true" aria-label={t.remediationUnavailable}>
+        <div className="lesson-dialog">
+          <div className="lesson-dialog-body">
+            <span className="lesson-dialog-kicker">{t.learningRecommendation}</span>
+            <h2>{t.remediationUnavailable}</h2>
+            <p>{t.remediationUnavailableCopy}</p>
+            <div className="lesson-dialog-actions">
+              <button type="button" className="lesson-button primary" autoFocus onClick={() => setRemediationUnavailable(false)}>
+                {t.remediationUnavailableClose}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (generatingLessonId) {
     return (
@@ -436,7 +480,11 @@ export function CourseDetailClient({
   const t = useT().course;
   const router = useRouter();
   const [course, setCourse] = useState<Course>(initialCourse);
-  const { jobsByLessonId, setJobs: setLessonJobs } = useLessonGenerationJobs(course.id, initialLessonJobs);
+  // The course is gone (its folder's last lecture was deleted, say): nothing
+  // here is polled or shown any more.
+  const [courseRemoved, setCourseRemoved] = useState(false);
+  const markCourseRemoved = useCallback(() => setCourseRemoved(true), []);
+  const { jobsByLessonId, setJobs: setLessonJobs, refresh: refreshLessonJobs } = useLessonGenerationJobs(course.id, initialLessonJobs);
   const currentLesson = useMemo(() => currentCourseLesson(course, initialLessonId), [course, initialLessonId]);
   const currentLessonId = currentLesson?.id ?? null;
   const blocks = useMemo(() => currentLessonBlocks(course, currentLessonId), [course, currentLessonId]);
@@ -484,6 +532,20 @@ export function CourseDetailClient({
   const maxStepIndex = Math.max(blocks.length - 1, 0);
   const currentStepIndex = readerStep.lessonId === currentLessonId ? Math.min(readerStep.index, maxStepIndex) : 0;
   const currentBlock = blocks[currentStepIndex] ?? null;
+  // What the reader's Check button can do for the current quiz (reported by
+  // the quiz itself): nothing while the lesson is generating or an answer is
+  // saving; once the quiz is answered (or gone), the button moves on instead.
+  const [practiceStates, setPracticeStates] = useState<Record<string, PracticeState>>({});
+  const reportPracticeState = useCallback(
+    (blockId: string, state: PracticeState) => {
+      const key = `${currentLessonId}:${blockId}`;
+      setPracticeStates((previous) => (previous[key] === state ? previous : { ...previous, [key]: state }));
+    },
+    [currentLessonId],
+  );
+  const currentPracticeState = currentBlock ? practiceStates[`${currentLessonId}:${currentBlock.id}`] : undefined;
+  const checking = currentBlock ? isPracticeBlock(currentBlock) && currentPracticeState !== "done" : false;
+  const checkBlocked = checking && (currentPracticeState === "waiting" || currentPracticeState === "busy");
   const totalSteps = blocks.length;
 
   // Preload only the immediately-next outline lesson while this lesson is open
@@ -511,12 +573,16 @@ export function CourseDetailClient({
   // waiting for the whole lesson. Keyed on the stable active flag (not `course`),
   // so setCourse below doesn't restart the interval.
   useEffect(() => {
-    if (!currentLessonId || !currentLessonJobActive) return;
+    if (!currentLessonId || !currentLessonJobActive || courseRemoved) return;
     let cancelled = false;
     const controller = new AbortController();
     const tick = async () => {
       try {
         const res = await fetch(`/api/courses/${course.id}`, { cache: "no-store", signal: controller.signal });
+        if (res.status === 404) {
+          if (!cancelled) setCourseRemoved(true);
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { course?: Course };
         if (!cancelled && data.course) setCourse(data.course);
@@ -531,25 +597,45 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, currentLessonId, currentLessonJobActive]);
+  }, [course.id, currentLessonId, currentLessonJobActive, courseRemoved]);
 
+  // The shown lesson out of step with its job once that job stops: published
+  // but still shown as a preview, or shown as generating with no job running
+  // (it failed — the lesson is back to planned — or went with the lesson).
+  // The course and its jobs are read again until they agree; a failed read is
+  // retried on the next tick, and a course that is gone stops it.
+  const lessonOutOfStep = Boolean(currentLesson) && !currentLessonJobActive && !courseRemoved && (
+    currentLessonJob?.status === "completed" ? currentLesson?.status !== "generated" : currentLesson?.status === "generating"
+  );
   useEffect(() => {
-    if (!currentLessonId || currentLessonJob?.status !== "completed") return;
+    if (!lessonOutOfStep) return;
     let cancelled = false;
-    (async () => {
+    const controller = new AbortController();
+    const tick = async () => {
       try {
-        const res = await fetch(`/api/courses/${course.id}`, { cache: "no-store" });
+        const [res] = await Promise.all([
+          fetch(`/api/courses/${course.id}`, { cache: "no-store", signal: controller.signal }),
+          refreshLessonJobs(controller.signal),
+        ]);
+        if (res.status === 404) {
+          if (!cancelled) setCourseRemoved(true);
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { course?: Course };
         if (!cancelled && data.course) setCourse(data.course);
       } catch {
-        // Best-effort; the next navigation or reload shows the published lesson.
+        // The next tick recovers.
       }
-    })();
+    };
+    const interval = window.setInterval(() => void tick(), 2_500);
+    void tick();
     return () => {
       cancelled = true;
+      controller.abort();
+      window.clearInterval(interval);
     };
-  }, [course.id, currentLessonId, currentLessonJob?.status]);
+  }, [course.id, lessonOutOfStep, refreshLessonJobs]);
 
   // After a recommendation is accepted (a lesson job was enqueued), refetch the
   // course (the new/next lesson now exists) and its lesson jobs, then remount the
@@ -560,6 +646,7 @@ export function CourseDetailClient({
         fetch(`/api/courses/${course.id}`, { cache: "no-store" }),
         fetch(`/api/courses/${course.id}/lesson-generation-jobs`, { cache: "no-store" }),
       ]);
+      if (courseRes.status === 404) setCourseRemoved(true);
       if (courseRes.ok) {
         const data = (await courseRes.json()) as { course?: Course };
         if (data.course) setCourse(data.course);
@@ -695,8 +782,8 @@ export function CourseDetailClient({
 
   function runPrimaryAction() {
     if (!currentBlock) return;
-    if (isPracticeBlock(currentBlock)) {
-      runPracticeCheck();
+    if (checking) {
+      if (!checkBlocked) runPracticeCheck();
       return;
     }
     if (currentStepIndex < totalSteps - 1) {
@@ -707,7 +794,7 @@ export function CourseDetailClient({
   }
 
   const primaryActionLabel = currentBlock
-    ? isPracticeBlock(currentBlock)
+    ? checking
       ? t.readerCheck
       : currentStepIndex >= totalSteps - 1
         ? t.readerDone
@@ -728,6 +815,25 @@ export function CourseDetailClient({
   function handleAIPanelCollapsedChange(collapsed: boolean) {
     if (!collapsed) setAiPanelLoaded(true);
     setSidebarCollapsed(collapsed);
+  }
+
+  if (courseRemoved) {
+    return (
+      <div className="course-detail-layout sidebar-collapsed">
+        <div className="course-detail-main">
+          <div className="lesson-reader">
+            <div className="lesson-pending" role="status">
+              <h2>{t.courseRemovedTitle}</h2>
+              <p>{t.courseRemovedCopy}</p>
+              <Link href="/library" className="lesson-pending-link">
+                {t.courseRemovedLink}
+                <ArrowIcon size={14} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -812,6 +918,8 @@ export function CourseDetailClient({
                     courseId={course.id}
                     contentLanguage={course.language}
                     onBlockUpdated={updateBlockInCourse}
+                    lessonGenerating={currentLesson?.status !== "generated"}
+                    onPracticeStateChange={reportPracticeState}
                   />
                 </div>
               ) : (
@@ -834,7 +942,7 @@ export function CourseDetailClient({
                   <kbd>→</kbd>
                   {t.readerKeys}
                 </span>
-                <button type="button" className="lesson-next" onClick={runPrimaryAction}>
+                <button type="button" className="lesson-next" onClick={runPrimaryAction} disabled={checkBlocked}>
                   {primaryActionLabel}
                   <ArrowIcon size={16} />
                 </button>
@@ -843,7 +951,7 @@ export function CourseDetailClient({
           ) : null}
         </div>
       </div>
-      <LearningProgressPopup courseId={course.id} onResolved={refreshAfterRecommendation} />
+      <LearningProgressPopup courseId={course.id} onResolved={refreshAfterRecommendation} onCourseRemoved={markCourseRemoved} />
       {aiPanelLoaded || !sidebarCollapsed ? (
         <CourseAIAssistantPanel
           course={course}

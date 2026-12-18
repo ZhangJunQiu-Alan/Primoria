@@ -2,17 +2,20 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireConfiguredAuthUser } from "@/lib/auth/guard";
-import { initializeCourseOutline } from "@/lib/ai/deepagent/course-generator";
-import { enqueueLessonGenerationJob, toLessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
+import { toLessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
 import { MAX_COURSE_SOURCE_CHARS, MAX_MATERIALS_PER_COURSE } from "@/lib/materials/limits";
-import { getOrCreateMaterialGraph } from "@/lib/materials/material-graph-store";
+import { prepareMaterialGraph } from "@/lib/materials/material-graph-store";
+import { settleMaterialSetCourse } from "@/lib/materials/material-set-course";
 import { scheduleMaterialIndexing } from "@/lib/materials/semantic-index";
 import { getMaterialsByIds } from "@/lib/materials/store";
 import { getUserPreferences } from "@/lib/settings/user-settings";
 import type { LearningMaterialRow } from "@/lib/db/schema";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   materialIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_MATERIALS_PER_COURSE),
@@ -38,7 +41,9 @@ function courseSummary(materials: LearningMaterialRow[], language: "zh" | "en"):
 // Material → course (docs/product/learning-materials.md §5.2): reuse or build
 // the owner-private mat_* graph (one model call on a miss), then reuse the
 // normal outline + lesson-job pipeline. The first lesson generates in a worker.
-export async function POST(request: Request) {
+// The model call runs outside any transaction; the graph, the course and its
+// first job are then saved in one (settleMaterialSetCourse).
+async function handlePost(request: Request) {
   const { denied, user } = await requireConfiguredAuthUser("materials");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const ownerId = user.id;
@@ -68,23 +73,27 @@ export async function POST(request: Request) {
 
     const preferences = await getUserPreferences(ownerId);
     const language = courseLanguage(body.language, preferences.contentLanguage, materials);
-    const built = await getOrCreateMaterialGraph({ ownerId, materials, language });
-    if (!built) {
+    const prepared = await prepareMaterialGraph({ ownerId, materials, language });
+    if (!prepared) {
       return NextResponse.json(
         { error: "A course could not be designed from this material. Please retry, or try a different file.", code: "material_graph_failed" },
         { status: 422 },
       );
     }
-
-    const { course, firstLesson, summary } = await initializeCourseOutline({
+    const settled = await settleMaterialSetCourse({
       ownerId,
-      topic: built.record.title,
-      source: "cold_start",
+      materialIds: ids,
+      prepared,
       language,
-      generatedGraph: built.record.graph,
       summary: courseSummary(materials, language),
     });
-    const enqueued = await enqueueLessonGenerationJob({ ownerId, courseId: course.id, lessonId: firstLesson.id });
+    if (!settled) {
+      return NextResponse.json(
+        { error: "A selected file was deleted while the course was being designed. Select your files again.", code: "materials_changed" },
+        { status: 409 },
+      );
+    }
+    const { course, firstLesson, summary, enqueued } = settled;
     // Course Tutor Q&A searches these materials; backfill any chunk an upload
     // pass missed.
     scheduleMaterialIndexing(ownerId, ids);
@@ -95,3 +104,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Course creation failed. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

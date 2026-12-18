@@ -3,8 +3,9 @@
 // createDeepAgent assembly happens here. Cross-runtime Zod schemas come from
 // @primoria/contracts/artifacts/schemas.
 import { MemorySaver } from "@langchain/langgraph";
-import { createDeepAgent, FilesystemBackend } from "deepagents";
+import { CompositeBackend, createDeepAgent, FilesystemBackend, StateBackend } from "deepagents";
 import { createModel } from "./model.mjs";
+import { resolveSkillsDir } from "./skills-dir.mjs";
 import { SYSTEM_PROMPT, subagents } from "./prompts.mjs";
 import {
   PrimoriaContextSchema,
@@ -33,7 +34,18 @@ import { getCourseCardTool, positionLearningGoalTool, requestCourseIntakeTool } 
 import { openInteractiveComponentTool, searchInteractiveComponentsTool } from "./tools/interactive.mjs";
 import { renderChatQuizTool } from "./tools/quiz.mjs";
 
-/** @param {{ checkpointer?: any }} [options] */
+/** Scratch files live in graph state (checkpointed per run); only `/skills/`
+ * reads real files. Nothing else touches the disk, which is read-only in a
+ * serverless function. */
+function createTutorBackend() {
+  return new CompositeBackend(new StateBackend(), {
+    "/skills/": new FilesystemBackend({ rootDir: resolveSkillsDir(), virtualMode: true }),
+  });
+}
+
+/** Build the tutor graph. Call it where it is used: building it at import
+ * time would create a model client (and require provider keys) during builds.
+ * @param {{ checkpointer?: any }} [options] */
 export function createPrimoriaGraph({ checkpointer = new MemorySaver() } = {}) {
   return createDeepAgent({
     name: "primoria-tutor",
@@ -65,12 +77,7 @@ export function createPrimoriaGraph({ checkpointer = new MemorySaver() } = {}) {
     middleware: [primoriaContextMiddleware, primoriaHistoryTrimMiddleware, primoriaTutorStyleMiddleware, primoriaCourseDetailMiddleware],
     contextSchema: PrimoriaContextSchema,
     checkpointer,
-    backend: new FilesystemBackend({
-      rootDir: process.cwd(),
-      virtualMode: true,
-    }),
+    backend: createTutorBackend(),
     skills: ["/skills/"],
   });
 }
-
-export const graph = createPrimoriaGraph();

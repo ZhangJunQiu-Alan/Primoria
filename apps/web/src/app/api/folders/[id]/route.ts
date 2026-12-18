@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 
 import { requireConfiguredAuthUser } from "@/lib/auth/guard";
 import { deleteFolder, FolderInputError, getFolder, listFolderMaterials, renameFolder } from "@/lib/materials/folders";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -13,7 +16,7 @@ function inputErrorResponse(error: FolderInputError) {
   return NextResponse.json({ error: error.message, code: error.code }, { status });
 }
 
-export async function GET(_request: Request, context: Context) {
+async function handleGet(_request: Request, context: Context) {
   const { denied, user } = await requireConfiguredAuthUser("folders");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -30,7 +33,7 @@ export async function GET(_request: Request, context: Context) {
   }
 }
 
-export async function PATCH(request: Request, context: Context) {
+async function handlePatch(request: Request, context: Context) {
   const { denied, user } = await requireConfiguredAuthUser("folders");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -47,7 +50,7 @@ export async function PATCH(request: Request, context: Context) {
 }
 
 // Deleting a subject folder keeps its files: they move to the unsorted inbox.
-export async function DELETE(_request: Request, context: Context) {
+async function handleDelete(_request: Request, context: Context) {
   const { denied, user } = await requireConfiguredAuthUser("folders");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -60,3 +63,8 @@ export async function DELETE(_request: Request, context: Context) {
     return NextResponse.json({ error: "Delete failed. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const GET = withRequestBudget(handleGet);
+export const PATCH = withRequestBudget(handlePatch);
+export const DELETE = withRequestBudget(handleDelete);

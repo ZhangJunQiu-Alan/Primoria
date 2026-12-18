@@ -16,6 +16,7 @@ import type { FolderCourseState } from "@/lib/materials/folder-course";
 import { FolderCourseCard } from "./folder-course-card";
 import { FolderQuiz } from "./folder-quiz";
 import type { FolderKind, MaterialRole, MaterialSummary } from "@/lib/materials/types";
+import { uploadInParts } from "@/lib/uploads/client";
 
 type Notice = { tone: "info" | "error"; text: string };
 type FolderRef = { id: string; name: string; kind: FolderKind };
@@ -148,11 +149,13 @@ export function FolderDetail({
     if (file.size > MAX_MATERIAL_FILE_BYTES) return { tone: "error", text: msg(t.tooLarge, { name: file.name }) };
     setUploadingName(file.name);
     try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("folderId", folder.id);
-      form.append("role", uploadRole);
-      const res = await fetch("/api/materials", { method: "POST", body: form });
+      // Sent in parts (each under the function body limit), then ingested.
+      const upload = await uploadInParts(file);
+      const res = await fetch("/api/materials", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ upload, fileName: file.name, mimeType: file.type, folderId: folder.id, role: uploadRole }),
+      });
       const body = (await res.json().catch(() => ({}))) as UploadResponse;
       if (!res.ok || !body.material) {
         return { tone: "error", text: msg(t.uploadFailed, { name: file.name, reason: body.error ?? res.statusText }) };
@@ -162,8 +165,9 @@ export function FolderDetail({
         setMaterials((current) => [...current.filter((entry) => entry.id !== material.id), material].sort(byPosition));
       }
       return body.duplicate ? { tone: "info", text: msg(t.duplicate, { name: file.name }) } : null;
-    } catch {
-      return { tone: "error", text: msg(t.uploadFailed, { name: file.name, reason: "network" }) };
+    } catch (error) {
+      const reason = error instanceof Error && error.message && !/fetch|network/i.test(error.message) ? error.message : "network";
+      return { tone: "error", text: msg(t.uploadFailed, { name: file.name, reason }) };
     }
   }
 

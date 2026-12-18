@@ -118,6 +118,48 @@ function main() {
     assert(decision.kind === "remediation" && decision.proposedSortKey === 6, "no next lesson → remediation sortKey = current + 1");
   }
 
+  // A weak concept that left the graph (its lecture was deleted) has nothing
+  // to teach a remediation from: the next lesson is proposed instead.
+  {
+    const next = { id: "lesson_after", title: "After", topicId: nonLeaf.topicId, sortKey: 5 };
+    const decision = decideNextStep({
+      graphId,
+      currentTopicId: "topic_gone",
+      currentConceptIds: ["concept_gone"],
+      currentLessonSortKey: 4,
+      nextLesson: next,
+      masteryByConcept: new Map<string, MasteryStatus>([["concept_gone", "weak"]]),
+    });
+    assert(decision.kind === "next" && decision.targetLessonId === next.id, "a weak concept no longer in the graph is not remediated");
+    const last = decideNextStep({
+      graphId,
+      currentTopicId: "topic_gone",
+      currentConceptIds: ["concept_gone"],
+      currentLessonSortKey: 4,
+      nextLesson: null,
+      masteryByConcept: new Map<string, MasteryStatus>([["concept_gone", "weak"]]),
+    });
+    assert(last.kind === "course_complete", "the last lesson completes the course then");
+  }
+
+  // A graph nothing can be generated from any more (its last lecture went):
+  // a weak concept still in it is not remediated.
+  {
+    const weakConcept = nonLeaf.conceptIds[0].conceptId;
+    const base = {
+      graphId,
+      currentTopicId: nonLeaf.topicId,
+      currentConceptIds: [weakConcept],
+      currentLessonSortKey: 1,
+      masteryByConcept: new Map<string, MasteryStatus>([[weakConcept, "weak"]]),
+    };
+    assert(decideNextStep({ ...base, nextLesson: null }).kind === "remediation", "a teachable graph remediates the weak concept");
+    assert(decideNextStep({ ...base, nextLesson: null, canRemediate: false }).kind === "course_complete", "an unteachable graph completes the course");
+    const next = { id: "lesson_n", title: "N", topicId: nonLeaf.topicId, sortKey: 2 };
+    const decision = decideNextStep({ ...base, nextLesson: next, canRemediate: false });
+    assert(decision.kind === "next" && decision.targetLessonId === next.id, "an unteachable graph proposes the next lesson");
+  }
+
   process.stdout.write("[learning-progress-decider.unit] ALL CHECKS PASSED\n");
 }
 

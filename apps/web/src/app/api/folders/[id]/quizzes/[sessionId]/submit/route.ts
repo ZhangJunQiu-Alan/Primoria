@@ -3,8 +3,11 @@ import { z } from "zod";
 
 import { requireConfiguredAuthUser } from "@/lib/auth/guard";
 import { FolderQuizError, submitFolderQuiz } from "@/lib/materials/folder-quiz-store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   submissionId: z.string().uuid(),
@@ -20,7 +23,7 @@ const ERROR_STATUS = {
 
 // Grade a folder quiz server-side and apply the rolling-window mastery rule.
 // Idempotent on submissionId: a retry with the same answers replays the result.
-export async function POST(request: Request, context: { params: Promise<{ id: string; sessionId: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ id: string; sessionId: string }> }) {
   const { denied, user } = await requireConfiguredAuthUser("folders");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id, sessionId } = await context.params;
@@ -43,3 +46,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ error: "The quiz could not be saved. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

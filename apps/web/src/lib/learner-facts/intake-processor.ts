@@ -5,9 +5,10 @@ import { ContextError, LeaseLostError } from "../ai/course-generation/generation
 import { getDb } from "../db/client";
 import { learnerProfiles } from "../db/schema";
 import { buildOnboardingCourseIfReady } from "../learner-profile/onboarding-course-readiness";
-import { applyFactPlan, listAllFactsForExtraction, planFactMutations } from "./store";
+import { applyFactPlan, listAllFactsForExtraction, lockOwnerFacts, planFactMutations } from "./store";
 import {
   completeProfileFactIntakeJobTx,
+  lockProfileFactIntakeFence,
   type ProfileFactIntakeClaim,
 } from "./intake-jobs";
 
@@ -23,6 +24,9 @@ type ProfileIntakeDeps = { distill: typeof distillProfileIntake };
 export async function processProfileFactIntakeJob(
   claim: ProfileFactIntakeClaim,
   deps: ProfileIntakeDeps = { distill: distillProfileIntake },
+  /** buildCourse false: the caller runs the onboarding course build itself
+   * once this job's outcome is recorded (the job executor does). */
+  options: { buildCourse?: boolean } = {},
 ): Promise<ProfileFactIntakeOutcome> {
   const { job } = claim;
   if (!job.sourceText) throw new ContextError(`profile fact intake ${job.id} has no source text`);
@@ -49,8 +53,12 @@ export async function processProfileFactIntakeJob(
   const fence = { jobId: job.id, workerId: claim.workerId, leaseToken: claim.leaseToken };
 
   const applied = await getDb().transaction(async (tx) => {
+    // Fence first (it locks the job row), then the learner's facts: the plan
+    // is made from facts no other writer is changing.
+    if (!(await lockProfileFactIntakeFence(tx, fence))) return null;
+    await lockOwnerFacts(tx, job.ownerId);
     const currentFacts = await listAllFactsForExtraction(job.ownerId, tx);
-    const plan = planFactMutations(currentFacts, distilled.ops);
+    const plan = planFactMutations(currentFacts, distilled.ops, existingFacts);
     const result = { added: plan.added, reinforced: plan.reinforced, skipped: plan.skipped };
     if (!(await completeProfileFactIntakeJobTx(tx, fence, result))) return null;
 
@@ -89,7 +97,7 @@ export async function processProfileFactIntakeJob(
   });
   if (!applied) throw new LeaseLostError(`lease lost before completing profile fact intake ${job.id}`);
 
-  if (job.sourceKind === "onboarding") {
+  if (job.sourceKind === "onboarding" && options.buildCourse !== false) {
     try {
       await buildOnboardingCourseIfReady(job.ownerId);
     } catch (error) {

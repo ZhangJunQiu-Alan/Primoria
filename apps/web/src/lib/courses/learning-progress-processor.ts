@@ -1,10 +1,11 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { learningEvents } from "../db/schema";
-import { getCourse } from "./store";
-import { resolveCourseTopicGraph } from "./course-graph";
-import { ContextError, LeaseLostError } from "../ai/course-generation/generation-errors";
-import { listConceptMasteryByOwner, upsertConceptMasteryByOwner } from "../mastery/owner-store";
+import { readLessonAnchor } from "./lesson-anchor";
+import { lockCourse } from "./store";
+import { courseGraphTeachable } from "../materials/folder-graph-teachable";
+import { LeaseLostError } from "../ai/course-generation/generation-errors";
+import { listConceptMasteryByOwner, lockOwnerMastery, upsertConceptMasteryByOwner } from "../mastery/owner-store";
 import { computeMasteryUpdates, type ConceptEvidence } from "../mastery/rules";
 import type { MasteryStatus } from "../mastery/store";
 import { decideNextStep } from "./learning-progress-decider";
@@ -13,14 +14,17 @@ import { recordLearningEvent } from "../learning-events/store";
 import { getUserPreferences } from "../settings/user-settings";
 import {
   completeLearningProgressJobWithDecision,
+  lockLearningProgressFence,
   updateLearningProgressStage,
   type LearningProgressClaim,
 } from "./learning-progress-jobs";
 
-// Two-stage orchestration run for one claimed job (docs/product/feature_specification.md §163):
-// ① update concept mastery from this lesson's quiz evidence, then ② decide the
-// next step and record it as a pending recommendation. Both stages are idempotent
-// (mastery upsert + deterministic decision) so a crashed worker simply re-runs.
+// One claimed job (docs/product/feature_specification.md §163): ① update concept
+// mastery from this lesson's quiz evidence, ② decide the next step and record
+// it as a pending recommendation. Both stages commit in one fenced transaction:
+// the mastery rule is not idempotent (applying the same evidence twice can
+// downgrade twice), so a job is either wholly applied and completed or not at
+// all, and a reclaimed job starts from the state its earlier attempt left.
 
 export type LearningProgressOutcome = {
   ownerId: string;
@@ -54,89 +58,82 @@ export async function processLearningProgressJob(claim: LearningProgressClaim): 
   const { id: jobId, ownerId, courseId, lessonId } = claim.job;
   const fence = { jobId, workerId: claim.workerId, leaseToken: claim.leaseToken };
 
-  const course = await getCourse(courseId, ownerId);
-  if (!course) throw new ContextError(`course ${courseId} not found for owner`);
-  const lesson = course.lessons.find((entry) => entry.id === lessonId);
-  if (!lesson) throw new ContextError(`lesson ${lessonId} not found in course ${courseId}`);
-  const graphId = course.graphId;
-  const topicId = lesson.topicId;
-  if (!graphId || !topicId) throw new ContextError(`lesson ${lessonId} has no knowledge-graph anchor`);
-  const graph = await resolveCourseTopicGraph(graphId, ownerId);
-  if (!graph) throw new ContextError(`graph ${graphId} not found for course ${courseId}`);
-  const topic = graph.topics.find((entry) => entry.topicId === topicId);
-  if (!topic) throw new ContextError(`topic ${topicId} not found in graph ${graphId}`);
-
-  // ── Stage ①: mastery update ────────────────────────────────────────────────
-  await updateLearningProgressStage(fence, "mastery");
+  if (!(await updateLearningProgressStage(fence, "mastery"))) throw new LeaseLostError("lease lost before mastery update");
   const evidence = await loadQuizEvidence(ownerId, lessonId);
-  const [currentList, preferences] = await Promise.all([
-    listConceptMasteryByOwner(ownerId, graphId),
-    getUserPreferences(ownerId),
-  ]);
-  const currentState = new Map<string, MasteryStatus>(currentList.map((m) => [m.conceptId, m.status]));
-  const updates = computeMasteryUpdates(evidence, currentState);
-  for (const update of updates) {
-    const previousStatus = currentState.get(update.conceptId);
-    await getDb().transaction(async (tx) => {
+  const preferences = await getUserPreferences(ownerId);
+
+  // The course (before the job, as the recommendation routes take them), this
+  // job's lease (row lock) and the learner's mastery lock are held from
+  // reading the outline to completing the job: a folder rebuild commits a
+  // course's outline and graph only under its course lock, so the next lesson
+  // decided on is one the outline still has; an executor whose lease expired
+  // writes nothing; two writers of one learner's mastery never compute from
+  // the same old snapshot.
+  const decision = await getDb().transaction(async (tx) => {
+    await lockCourse(tx, courseId, ownerId);
+    if (!(await lockLearningProgressFence(fence, tx))) throw new LeaseLostError("lease lost before mastery update");
+    await lockOwnerMastery(tx, ownerId);
+    const { course, lesson, graphId, graph, topic } = await readLessonAnchor({ ownerId, courseId, lessonId }, tx);
+    const canRemediate = await courseGraphTeachable(tx, { courseId, ownerId });
+    const sorted = [...course.lessons].sort((a, b) => a.sortKey - b.sortKey);
+    const currentIndex = sorted.findIndex((entry) => entry.id === lessonId);
+    const nextLesson = currentIndex >= 0 ? sorted[currentIndex + 1] ?? null : null;
+    const currentConceptIds = (lesson.conceptIds?.length ?? 0) > 0
+      ? lesson.conceptIds!
+      : topic.conceptIds.map((concept) => concept.conceptId);
+
+    // ① mastery
+    const currentList = await listConceptMasteryByOwner(ownerId, graphId, tx);
+    const masteryByConcept = new Map<string, MasteryStatus>(currentList.map((m) => [m.conceptId, m.status]));
+    const updates = computeMasteryUpdates(evidence, masteryByConcept);
+    for (const update of updates) {
       await upsertConceptMasteryByOwner(ownerId, graphId, update.conceptId, update.status, update.score, tx);
       await applyMasteryProgression(tx, {
         ownerId,
         graphId,
         conceptId: update.conceptId,
         sourceId: jobId,
-        previousStatus,
+        previousStatus: masteryByConcept.get(update.conceptId),
         nextStatus: update.status,
         timeZone: preferences.timeZone,
         occurredAt: new Date(claim.job.createdAt),
       });
+    }
+    for (const update of updates) masteryByConcept.set(update.conceptId, update.status);
+
+    // ② decision
+    const next = decideNextStep({
+      graphId,
+      language: course.language,
+      graph,
+      canRemediate,
+      currentTopicId: topic.topicId,
+      currentConceptIds,
+      currentLessonSortKey: lesson.sortKey,
+      nextLesson: nextLesson
+        ? { id: nextLesson.id, title: nextLesson.title, topicId: nextLesson.topicId ?? null, sortKey: nextLesson.sortKey }
+        : null,
+      masteryByConcept,
     });
-  }
-
-  // ── Stage ②: diagnosis + decision ──────────────────────────────────────────
-  await updateLearningProgressStage(fence, "deciding");
-  const masteryByConcept = new Map(currentState);
-  for (const update of updates) masteryByConcept.set(update.conceptId, update.status);
-
-  const sorted = [...course.lessons].sort((a, b) => a.sortKey - b.sortKey);
-  const currentIndex = sorted.findIndex((entry) => entry.id === lessonId);
-  const nextLesson = currentIndex >= 0 ? sorted[currentIndex + 1] ?? null : null;
-  const currentConceptIds = (lesson.conceptIds?.length ?? 0) > 0
-    ? lesson.conceptIds!
-    : topic.conceptIds.map((concept) => concept.conceptId);
-
-  const decision = decideNextStep({
-    graphId,
-    language: course.language,
-    graph,
-    currentTopicId: topicId,
-    currentConceptIds,
-    currentLessonSortKey: lesson.sortKey,
-    nextLesson: nextLesson
-      ? { id: nextLesson.id, title: nextLesson.title, topicId: nextLesson.topicId ?? null, sortKey: nextLesson.sortKey }
-      : null,
-    masteryByConcept,
+    const completed = await completeLearningProgressJobWithDecision(fence, next, tx);
+    // Locked above, so the fence still holds; a miss means the job changed
+    // under the lock: roll everything back.
+    if (!completed.ok) throw new LeaseLostError("lease lost before recording decision");
+    if (next.kind === "course_complete") {
+      await recordLearningEvent(
+        {
+          type: "course.completed",
+          ownerId,
+          id: `course_completed_${courseId}`,
+          courseId,
+          graphId,
+        },
+        tx,
+      );
+      await applyCourseCompletionProgression(tx, { ownerId, courseId });
+    }
+    return next;
   });
-
-  const result = await getDb().transaction(async (tx) => {
-    const completed = await completeLearningProgressJobWithDecision(fence, decision, tx);
-    if (!completed.ok || decision.kind !== "course_complete") return completed;
-    await recordLearningEvent(
-      {
-        type: "course.completed",
-        ownerId,
-        id: `course_completed_${courseId}`,
-        courseId,
-        graphId,
-      },
-      tx,
-    );
-    await applyCourseCompletionProgression(tx, { ownerId, courseId });
-    return completed;
-  });
-  if (!result.ok) {
-    // Lost the lease between stages — abandon without writing (expiry recovers).
-    throw new LeaseLostError("lease lost before recording decision");
-  }
 
   return { ownerId, courseId, lessonId, decisionKind: decision.kind };
 }

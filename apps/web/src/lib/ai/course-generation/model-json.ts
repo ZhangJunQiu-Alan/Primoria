@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { TutorProviderSettings } from "../types";
 import { createTutorModel, createUtilityModel, resolveProviderSettings } from "../deepagent/model";
+import { BudgetExhaustedError, clampTimeoutToBudget, isBudgetExhaustedError, isBudgetStop, withBudgetSignal } from "../../runtime/budget";
 
 // Generic structured-JSON invocation for the lesson pipeline. Mirrors the
 // provider handling in deepagent/course-generator.ts (structured output with a
@@ -190,16 +191,23 @@ async function rawAnthropicJson(
  * aborts the in-flight network request (LangChain signal / fetch signal).
  */
 export async function invokeJson(args: InvokeJsonArgs): Promise<unknown> {
-  const { system, user, schema, schemaName = "result", timeoutMs = 90_000 } = args;
+  const { system, user, schema, schemaName = "result" } = args;
+  // Inside a serverless execution budget the call may not outlive the budget:
+  // its deadline is clamped, and a deadline the budget imposed is reported as
+  // a budget stop (a yield), not as a provider timeout.
+  const requestedTimeoutMs = args.timeoutMs ?? 90_000;
+  const timeoutMs = clampTimeoutToBudget(requestedTimeoutMs);
+  const budgetBound = timeoutMs < requestedTimeoutMs;
+  const callerSignal = withBudgetSignal(args.signal);
   const settings = resolveProviderSettings(args.settings ?? {});
   const model = args.utility
     ? createUtilityModel({ ...args.settings, model: settings.model }, { maxTokens: args.maxTokens ?? 8192, timeoutMs })
-    : createTutorModel(args.settings ?? {}, { streaming: false, maxTokens: args.maxTokens });
+    : createTutorModel(args.settings ?? {}, { streaming: false, maxTokens: args.maxTokens, timeoutMs });
 
   const deadlineAt = Date.now() + timeoutMs;
   const controller = new AbortController();
   const deadlineTimer = setTimeout(() => controller.abort(), timeoutMs);
-  const signal = args.signal ? AbortSignal.any([args.signal, controller.signal]) : controller.signal;
+  const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal;
   const remainingMs = () => Math.max(deadlineAt - Date.now(), 0);
   // The underlying request's own abort rejection can win the race against
   // withTimeout, so deadline-abort errors are re-classified to keep the
@@ -209,8 +217,14 @@ export async function invokeJson(args: InvokeJsonArgs): Promise<unknown> {
     try {
       return await withTimeout(promise, remainingMs(), message);
     } catch (error) {
+      // The budget's own deadline aborted the request (its timer won the race).
+      if (isBudgetStop(error)) {
+        throw isBudgetExhaustedError(error) ? error : new BudgetExhaustedError(`${schemaName} ${label} stopped at the execution budget`);
+      }
+      const deadlineHit = error instanceof ModelJsonTimeoutError || (controller.signal.aborted && !callerSignal?.aborted);
+      if (deadlineHit && budgetBound) throw new BudgetExhaustedError(`${schemaName} ${label} stopped at the execution budget`);
       if (error instanceof ModelJsonTimeoutError) throw error;
-      if (controller.signal.aborted && !args.signal?.aborted) throw new ModelJsonTimeoutError(message);
+      if (deadlineHit) throw new ModelJsonTimeoutError(message);
       throw error;
     }
   };
@@ -241,7 +255,7 @@ export async function invokeJson(args: InvokeJsonArgs): Promise<unknown> {
         return await attempt(structured.invoke(messages, { signal }), "structured output");
       } catch (error) {
         if (!observed) args.onModelCall?.({ model: settings.model, status: 0, usage: null, responseId: null });
-        if (error instanceof ModelJsonTimeoutError || args.signal?.aborted) throw error;
+        if (error instanceof ModelJsonTimeoutError || error instanceof BudgetExhaustedError || callerSignal?.aborted) throw error;
         // fall through to JSON-prompt mode with the remaining budget
       }
     }

@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { scheduleJobRun } from "../jobs/dispatch";
 import { CourseResourceNotFoundError } from "./errors";
+import { lockCourse } from "./store";
+import { currentGroundingKey } from "./lesson-grounding";
+import { courseGraphTeachable } from "../materials/folder-graph-teachable";
 import { courses as coursesTable, lessons as lessonsTable, lessonGenerationCheckpoints, lessonGenerationJobs } from "../db/schema";
 import type { CourseBlock } from "./types";
 import { assertPersistableCourseBlocks } from "./mermaid-validation";
@@ -34,6 +38,7 @@ export type LessonGenerationJob = {
   stage: LessonGenerationStage;
   attempts: number;
   maxAttempts: number;
+  sliceCount: number;
   progressCompleted: number;
   progressTotal: number;
   leaseOwner: string | null;
@@ -89,13 +94,18 @@ export type LessonGenerationCheckpoint = {
   versions: CheckpointVersions;
 };
 
-export const LEASE_DURATION_MS = 5 * 60_000;
-export const HEARTBEAT_INTERVAL_MS = 60_000;
+// A slice runs inside one serverless invocation (at most a few minutes), so a
+// short lease lets a killed invocation's job be reclaimed quickly.
+export const LEASE_DURATION_MS = 2 * 60_000;
+export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const MAX_WORKER_ATTEMPTS = 2;
+/** Upper bound on time-budget slices for one generation before it fails. */
+export const MAX_LESSON_SLICES = 12;
 const LEASE_SECONDS = LEASE_DURATION_MS / 1_000;
 
 // Lease expiry is always derived from database time (doc §7.1).
-const leaseExpiryExpr = sql.raw(`now() + interval '${LEASE_SECONDS} seconds'`);
+// From the moment of the write, not the transaction's start (see renewLessonGenerationLease).
+const leaseExpiryExpr = sql.raw(`clock_timestamp() + interval '${LEASE_SECONDS} seconds'`);
 
 function randomId(prefix: string) {
   return `${prefix}_${randomBytes(9).toString("base64url")}${Date.now().toString(36)}`;
@@ -122,6 +132,8 @@ export async function enqueueLessonGenerationJob(
   if (!ownerId || !courseId || !lessonId) throw new Error("ownerId, courseId and lessonId are required to enqueue a lesson job.");
 
   const run = async (tx: DbOrTx): Promise<EnqueueLessonGenerationJobResult> => {
+    // The course before the lesson (see lockCourse).
+    if (!(await lockCourse(tx, courseId, ownerId))) throw new CourseResourceNotFoundError("course");
     const lessonRows = await tx.select().from(lessonsTable).where(eq(lessonsTable.id, lessonId)).for("update");
     const lesson = lessonRows[0];
     if (!lesson || lesson.ownerId !== ownerId || lesson.courseId !== courseId) {
@@ -141,6 +153,10 @@ export async function enqueueLessonGenerationJob(
       return { kind: existing.status, job: existing };
     }
 
+    // A subject folder with no lecture left teaches nothing new: its graph is
+    // kept only so generated lessons resolve (see folder-graph-teachable.ts).
+    if (!(await courseGraphTeachable(tx, { courseId, ownerId }))) throw new CourseResourceNotFoundError("lesson");
+
     const now = new Date();
 
     if (existing && existing.status === "failed") {
@@ -152,6 +168,7 @@ export async function enqueueLessonGenerationJob(
           status: "queued",
           stage: "queued",
           attempts: 0,
+          sliceCount: 0,
           progressCompleted: 0,
           progressTotal: 0,
           leaseOwner: null,
@@ -189,47 +206,69 @@ export async function enqueueLessonGenerationJob(
     await tx.update(lessonsTable).set({ status: "generating", updatedAt: now }).where(eq(lessonsTable.id, lessonId));
     return { kind: "queued", job: rowToJob(rows[0]) };
   };
-  return db ? run(db) : getDb().transaction(run);
+  const result = await (db ? run(db) : getDb().transaction(run));
+  // Start the executor once this request has responded (the enqueue has committed).
+  if (result.kind === "queued" || result.kind === "retried") scheduleJobRun("lessonGeneration", "enqueue");
+  return result;
 }
 
 // ── Claim & lease ────────────────────────────────────────────────────────────
 
 export async function failExhaustedLessonGenerationJobs(): Promise<void> {
   requireDatabase();
-  // Fail any expired jobs that have exhausted their retry budget.
-  await getDb().execute(sql`
-    with expired as (
-      select id, lesson_id
-      from lesson_generation_jobs
-      where status = 'running'
-        and lease_expires_at is not null
-        and lease_expires_at < now()
-        and attempts >= max_attempts
-      for update
-    ),
-    failed_jobs as (
-      update lesson_generation_jobs
-      set
-        status = 'failed',
-        stage = 'failed',
-        last_error = 'Lease expired and attempts exhausted.',
-        error_category = 'lease_lost',
-        lease_owner = null,
-        lease_token = null,
-        lease_expires_at = null,
-        completed_at = now(),
-        updated_at = now()
-      where id in (select id from expired)
+  // Fail any expired jobs that have exhausted their retry budget, one per
+  // transaction: course first (see lockCourse), then the job, re-checked
+  // against the clock, then its lesson.
+  const candidates = await getDb()
+    .select({ id: lessonGenerationJobs.id, courseId: lessonGenerationJobs.courseId })
+    .from(lessonGenerationJobs)
+    .where(
+      and(
+        eq(lessonGenerationJobs.status, "running"),
+        sql`${lessonGenerationJobs.leaseExpiresAt} < now()`,
+        sql`${lessonGenerationJobs.attempts} >= ${lessonGenerationJobs.maxAttempts}`,
+      ),
     )
-    update lessons
-    set status = 'planned', updated_at = now()
-    where id in (select lesson_id from expired)
-      and status = 'generating'
-  `);
+    .limit(100);
+  for (const candidate of candidates) {
+    await getDb().transaction(async (tx) => {
+      await lockCourse(tx, candidate.courseId, null);
+      const [job] = await tx
+        .select({ id: lessonGenerationJobs.id, lessonId: lessonGenerationJobs.lessonId })
+        .from(lessonGenerationJobs)
+        .where(
+          and(
+            eq(lessonGenerationJobs.id, candidate.id),
+            eq(lessonGenerationJobs.status, "running"),
+            sql`${lessonGenerationJobs.leaseExpiresAt} < clock_timestamp()`,
+            sql`${lessonGenerationJobs.attempts} >= ${lessonGenerationJobs.maxAttempts}`,
+          ),
+        )
+        .for("update");
+      if (!job) return;
+      const now = new Date();
+      await tx
+        .update(lessonGenerationJobs)
+        .set({
+          status: "failed",
+          stage: "failed",
+          lastError: "Lease expired and attempts exhausted.",
+          errorCategory: "lease_lost",
+          leaseOwner: null,
+          leaseToken: null,
+          leaseExpiresAt: null,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(lessonGenerationJobs.id, job.id));
+      await tx
+        .update(lessonsTable)
+        .set({ status: "planned", blocks: null, updatedAt: now })
+        .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
+    });
+  }
 }
 
-/** Atomically claim one eligible job with FOR UPDATE SKIP LOCKED (doc §7.1).
- * Eligible: queued, or running with an expired lease and remaining attempts. */
 export async function claimNextLessonGenerationJob(
   { workerId, expireExhausted = true }: { workerId: string; expireExhausted?: boolean },
 ): Promise<LessonGenerationClaim | undefined> {
@@ -256,6 +295,9 @@ export async function claimNextLessonGenerationJob(
     set
       status = 'running',
       attempts = job.attempts + 1,
+      -- Reclaiming an expired lease starts a new attempt with its own slice
+      -- allowance; a queued continuation keeps the count.
+      slice_count = case when job.status = 'running' then 0 else job.slice_count end,
       lease_owner = ${workerId},
       lease_token = ${leaseToken},
       lease_expires_at = now() + interval '${sql.raw(String(LEASE_SECONDS))} seconds',
@@ -271,23 +313,23 @@ export async function claimNextLessonGenerationJob(
   return { job: row, workerId, leaseToken, leaseExpiresAt: row.leaseExpiresAt ?? Date.now() + LEASE_DURATION_MS };
 }
 
-/** Renew the lease (doc §7.2). Returns true only when the fenced row updated. */
+/** Renew the lease (doc §7.2). Returns true only when the fenced row updated.
+ * The lease is checked once the row is locked and extended from that moment
+ * (see lockFencedJob): a renewal that waited past expiry renews nothing. */
 export async function renewLessonGenerationLease(jobId: string, workerId: string, leaseToken: string): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(lessonGenerationJobs)
-    .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`now()`, updatedAt: sql`now()` })
-    .where(
-      and(
-        eq(lessonGenerationJobs.id, jobId),
-        eq(lessonGenerationJobs.status, "running"),
-        eq(lessonGenerationJobs.leaseOwner, workerId),
-        eq(lessonGenerationJobs.leaseToken, leaseToken),
-        sql`${lessonGenerationJobs.leaseExpiresAt} > now()`,
-      ),
-    )
-    .returning({ id: lessonGenerationJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedJob(tx, { jobId, workerId, leaseToken }))) return false;
+    await tx
+      .update(lessonGenerationJobs)
+      .set({
+        leaseExpiresAt: leaseExpiryExpr,
+        heartbeatAt: sql`clock_timestamp()`,
+        updatedAt: sql`clock_timestamp()`,
+      })
+      .where(eq(lessonGenerationJobs.id, jobId));
+    return true;
+  });
 }
 
 // ── Fenced worker mutations ──────────────────────────────────────────────────
@@ -304,6 +346,31 @@ function fencedWhere({ jobId, workerId, leaseToken }: Fence) {
   );
 }
 
+/** For a worker transaction that changes its job and its lesson: the course
+ * first (see lockCourse), then the fenced job (see lockFencedJob). */
+async function lockCourseThenFencedJob(tx: DbOrTx, fence: Fence) {
+  const [target] = await tx
+    .select({ courseId: lessonGenerationJobs.courseId })
+    .from(lessonGenerationJobs)
+    .where(eq(lessonGenerationJobs.id, fence.jobId));
+  if (!target) return undefined;
+  await lockCourse(tx, target.courseId, null);
+  return lockFencedJob(tx, fence);
+}
+
+/** The fenced job row, locked, with its lease checked against the clock once
+ * the lock is held: waiting for a lock may outlast the lease, and a condition
+ * in the locking query itself can be decided before that wait (a row only
+ * locked, not changed, by the other transaction is not re-checked). */
+async function lockFencedJob(tx: DbOrTx, fence: Fence) {
+  const [job] = await tx.select().from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
+  if (!job) return undefined;
+  const live = rowsFromResult(
+    await tx.execute(sql`select lease_expires_at > clock_timestamp() as live from lesson_generation_jobs where id = ${job.id}`),
+  );
+  return live[0]?.live === true ? job : undefined;
+}
+
 /** Fenced stage / progress write (doc §7.3). */
 export async function updateLessonGenerationStage(
   fence: Fence,
@@ -314,33 +381,37 @@ export async function updateLessonGenerationStage(
   if (patch.stage !== undefined) set.stage = patch.stage;
   if (patch.progressCompleted !== undefined) set.progressCompleted = patch.progressCompleted;
   if (patch.progressTotal !== undefined) set.progressTotal = patch.progressTotal;
-  const rows = await getDb().update(lessonGenerationJobs).set(set).where(fencedWhere(fence)).returning({ id: lessonGenerationJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedJob(tx, fence))) return false;
+    await tx.update(lessonGenerationJobs).set(set).where(eq(lessonGenerationJobs.id, fence.jobId));
+    return true;
+  });
 }
 
 /** Fenced atomic progress increment (doc §9.3). */
 export async function incrementLessonGenerationProgress(fence: Fence): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(lessonGenerationJobs)
-    .set({ progressCompleted: sql`${lessonGenerationJobs.progressCompleted} + 1`, updatedAt: sql`now()` })
-    .where(fencedWhere(fence))
-    .returning({ id: lessonGenerationJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedJob(tx, fence))) return false;
+    await tx
+      .update(lessonGenerationJobs)
+      .set({ progressCompleted: sql`${lessonGenerationJobs.progressCompleted} + 1`, updatedAt: sql`now()` })
+      .where(eq(lessonGenerationJobs.id, fence.jobId));
+    return true;
+  });
 }
 
 // ── Checkpoints ──────────────────────────────────────────────────────────────
 
 /** Idempotent fenced checkpoint upsert (doc §9.3). The active lease is verified
- * (FOR UPDATE) in the same transaction before the write. */
+ * (lockFencedJob) in the same transaction before the write. */
 export async function upsertLessonGenerationCheckpoint(
   fence: Fence,
   checkpoint: { checkpointKey: string; kind: "plan" | "batch"; payload: unknown; versions: CheckpointVersions },
 ): Promise<boolean> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select({ id: lessonGenerationJobs.id }).from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    if (jobRows.length === 0) return false;
+    if (!(await lockFencedJob(tx, fence))) return false;
     const now = new Date();
     await tx
       .insert(lessonGenerationCheckpoints)
@@ -353,6 +424,7 @@ export async function upsertLessonGenerationCheckpoint(
         irVersion: checkpoint.versions.irVersion,
         promptVersion: checkpoint.versions.promptVersion,
         compilerVersion: checkpoint.versions.compilerVersion,
+        grounding: checkpoint.versions.grounding ?? null,
         createdAt: now,
         updatedAt: now,
       })
@@ -364,6 +436,7 @@ export async function upsertLessonGenerationCheckpoint(
           irVersion: checkpoint.versions.irVersion,
           promptVersion: checkpoint.versions.promptVersion,
           compilerVersion: checkpoint.versions.compilerVersion,
+          grounding: checkpoint.versions.grounding ?? null,
           updatedAt: now,
         },
       });
@@ -379,7 +452,12 @@ export async function loadLessonGenerationCheckpoints(jobId: string): Promise<Le
     checkpointKey: row.checkpointKey,
     kind: row.kind as "plan" | "batch",
     payload: row.payload,
-    versions: { irVersion: row.irVersion, promptVersion: row.promptVersion, compilerVersion: row.compilerVersion },
+    versions: {
+      irVersion: row.irVersion,
+      promptVersion: row.promptVersion,
+      compilerVersion: row.compilerVersion,
+      ...(row.grounding !== null ? { grounding: row.grounding } : {}),
+    },
   }));
 }
 
@@ -388,8 +466,7 @@ export async function deleteLessonGenerationCheckpoints(fence: Fence, checkpoint
   requireDatabase();
   if (checkpointKeys.length === 0) return true;
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select({ id: lessonGenerationJobs.id }).from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    if (jobRows.length === 0) return false;
+    if (!(await lockFencedJob(tx, fence))) return false;
     await tx
       .delete(lessonGenerationCheckpoints)
       .where(
@@ -406,8 +483,7 @@ export async function deleteLessonGenerationCheckpoints(fence: Fence, checkpoint
 export async function deleteLessonGenerationBatchCheckpoints(fence: Fence): Promise<boolean> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select({ id: lessonGenerationJobs.id }).from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    if (jobRows.length === 0) return false;
+    if (!(await lockFencedJob(tx, fence))) return false;
     await tx
       .delete(lessonGenerationCheckpoints)
       .where(and(eq(lessonGenerationCheckpoints.jobId, fence.jobId), eq(lessonGenerationCheckpoints.kind, "batch")));
@@ -420,8 +496,7 @@ export async function deleteLessonGenerationBatchCheckpoints(fence: Fence): Prom
 export async function deleteLessonGenerationPlanAndDependents(fence: Fence): Promise<boolean> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select({ id: lessonGenerationJobs.id }).from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    if (jobRows.length === 0) return false;
+    if (!(await lockFencedJob(tx, fence))) return false;
     await tx.delete(lessonGenerationCheckpoints).where(eq(lessonGenerationCheckpoints.jobId, fence.jobId));
     return true;
   });
@@ -440,8 +515,7 @@ export async function failLessonGenerationJob(
 ): Promise<FailLessonGenerationJobResult> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select().from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    const job = jobRows[0];
+    const job = await lockCourseThenFencedJob(tx, fence);
     if (!job) return { ok: false };
 
     const now = new Date();
@@ -454,6 +528,8 @@ export async function failLessonGenerationJob(
         .set({
           status: "queued",
           stage: "queued",
+          // The slice cap is per attempt: a new attempt gets its full share.
+          sliceCount: 0,
           lastError,
           errorCategory: failure.category,
           leaseOwner: null,
@@ -482,9 +558,64 @@ export async function failLessonGenerationJob(
     // Only reset the lesson if it still exists and is mid-generation.
     await tx
       .update(lessonsTable)
-      .set({ status: "planned", updatedAt: now })
+      .set({ status: "planned", blocks: null, updatedAt: now })
       .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
     return { ok: true, status: "failed" };
+  });
+}
+
+// ── Yield (time budget) ──────────────────────────────────────────────────────
+
+export type YieldLessonGenerationJobResult = { ok: false } | { ok: true; status: "queued" | "failed" };
+
+/** Fenced yield: the executor's time budget ran out mid-generation. Returns the
+ * job to the queue with its stage, progress and checkpoints intact and without
+ * consuming an attempt, so the next slice resumes where this one stopped. After
+ * MAX_LESSON_SLICES slices the job fails and the lesson returns to planned. */
+export async function yieldLessonGenerationJob(fence: Fence): Promise<YieldLessonGenerationJobResult> {
+  requireDatabase();
+  return getDb().transaction(async (tx) => {
+    const job = await lockCourseThenFencedJob(tx, fence);
+    if (!job) return { ok: false };
+
+    const now = new Date();
+    if (job.sliceCount + 1 >= MAX_LESSON_SLICES) {
+      await tx
+        .update(lessonGenerationJobs)
+        .set({
+          status: "failed",
+          stage: "failed",
+          sliceCount: job.sliceCount + 1,
+          lastError: `Lesson generation did not finish within ${MAX_LESSON_SLICES} time slices.`,
+          errorCategory: "budget",
+          leaseOwner: null,
+          leaseToken: null,
+          leaseExpiresAt: null,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(lessonGenerationJobs.id, job.id));
+      await tx
+        .update(lessonsTable)
+        .set({ status: "planned", blocks: null, updatedAt: now })
+        .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
+      return { ok: true, status: "failed" };
+    }
+
+    await tx
+      .update(lessonGenerationJobs)
+      .set({
+        status: "queued",
+        attempts: sql`greatest(${lessonGenerationJobs.attempts} - 1, 0)`,
+        sliceCount: job.sliceCount + 1,
+        leaseOwner: null,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        heartbeatAt: null,
+        updatedAt: now,
+      })
+      .where(eq(lessonGenerationJobs.id, job.id));
+    return { ok: true, status: "queued" };
   });
 }
 
@@ -494,6 +625,9 @@ export type PublishLessonInput = {
   title: string;
   blocks: CourseBlock[];
   estimatedMinutes: number;
+  /** The grounding the lesson was written from (lesson-grounding.ts): the
+   * publication is refused when the lesson's grounding is another now. */
+  groundingKey?: string;
 };
 
 /** Atomic publish (doc §9.5): fence-verify, publish the complete lesson, update
@@ -502,19 +636,33 @@ export type PublishLessonInput = {
 export async function publishLessonAndCompleteJob(
   fence: Fence,
   lesson: PublishLessonInput,
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; reason?: "grounding_changed" }> {
   requireDatabase();
   // Block Writer validates before checkpointing so invalid DSL normally gets a
   // targeted repair. This final guard protects resumed and alternate paths.
   await assertPersistableCourseBlocks(lesson.blocks);
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select().from(lessonGenerationJobs).where(fencedWhere(fence)).for("update");
-    const job = jobRows[0];
+    // Lock order: course, then job, then lesson (course edits lock the course
+    // before its lessons). Holding the course also serializes the publications
+    // of one course, so each sums the minutes of every lesson published before.
+    const [target] = await tx.select({ courseId: lessonGenerationJobs.courseId }).from(lessonGenerationJobs).where(eq(lessonGenerationJobs.id, fence.jobId));
+    if (!target) return { ok: false };
+    await tx.select({ id: coursesTable.id }).from(coursesTable).where(eq(coursesTable.id, target.courseId)).for("update");
+    // The lease against the clock once the job is locked: waiting for the
+    // course or the job may have outlasted it.
+    const job = await lockFencedJob(tx, fence);
     if (!job) return { ok: false };
 
     const lessonRows = await tx.select().from(lessonsTable).where(eq(lessonsTable.id, job.lessonId)).for("update");
     const lessonRow = lessonRows[0];
     if (!lessonRow) return { ok: false };
+    // Read under the course lock, which a folder rebuild takes to re-anchor
+    // the course's lessons: content written from sources the lesson no
+    // longer has is not published.
+    if (lesson.groundingKey !== undefined) {
+      const current = await currentGroundingKey(tx, { ownerId: job.ownerId, courseId: job.courseId, lessonId: job.lessonId });
+      if (current !== lesson.groundingKey) return { ok: false, reason: "grounding_changed" };
+    }
 
     const now = new Date();
     await tx
@@ -579,20 +727,21 @@ export async function publishLessonAndCompleteJob(
  * Returns {ok:false} on a lost lease or a raced status flip so the caller can skip. */
 export async function publishPartialLessonBlocks(
   fence: Fence,
-  input: { blocks: CourseBlock[] },
-): Promise<{ ok: boolean }> {
+  input: { blocks: CourseBlock[]; groundingKey?: string },
+): Promise<{ ok: boolean; reason?: "grounding_changed" }> {
   requireDatabase();
   // The prefix is composed of already-checkpointed, compiler-validated blocks with
   // no pending image blocks — same safety net the authoritative publish uses.
   await assertPersistableCourseBlocks(input.blocks);
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx
-      .select({ id: lessonGenerationJobs.id, lessonId: lessonGenerationJobs.lessonId })
-      .from(lessonGenerationJobs)
-      .where(fencedWhere(fence))
-      .for("update");
-    const job = jobRows[0];
+    const job = await lockCourseThenFencedJob(tx, fence);
     if (!job) return { ok: false };
+    // As the final publication: a prefix written from sources the lesson no
+    // longer has is not shown.
+    if (input.groundingKey !== undefined) {
+      const current = await currentGroundingKey(tx, { ownerId: job.ownerId, courseId: job.courseId, lessonId: job.lessonId });
+      if (current !== input.groundingKey) return { ok: false, reason: "grounding_changed" };
+    }
 
     const updated = await tx
       .update(lessonsTable)
@@ -671,6 +820,7 @@ function rowToJob(row: typeof lessonGenerationJobs.$inferSelect): LessonGenerati
     stage: row.stage as LessonGenerationStage,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
+    sliceCount: row.sliceCount,
     progressCompleted: row.progressCompleted,
     progressTotal: row.progressTotal,
     leaseOwner: row.leaseOwner,
@@ -730,6 +880,7 @@ function rawRowToJob(row: Record<string, unknown>): LessonGenerationJob {
     stage: String(row.stage) as LessonGenerationStage,
     attempts: Number(row.attempts ?? 0),
     maxAttempts: Number(row.max_attempts ?? MAX_WORKER_ATTEMPTS),
+    sliceCount: Number(row.slice_count ?? 0),
     progressCompleted: Number(row.progress_completed ?? 0),
     progressTotal: Number(row.progress_total ?? 0),
     leaseOwner: typeof row.lease_owner === "string" ? row.lease_owner : null,

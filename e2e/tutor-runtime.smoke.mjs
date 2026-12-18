@@ -13,13 +13,10 @@ const requireFromWeb = createRequire(new URL("../apps/web/package.json", import.
 const postgres = requireFromWeb("postgres");
 
 const WEB_PORT = process.env.TUTOR_RUNTIME_WEB_PORT || "3122";
-const AGENT_PORT = process.env.TUTOR_RUNTIME_AGENT_PORT || "3216";
 const BASE_URL = `http://localhost:${WEB_PORT}`;
-const AGENT_URL = `http://127.0.0.1:${AGENT_PORT}`;
 const USER_ID = "usr_ci_tutor_runtime";
 const EMAIL = "ci-tutor-runtime@example.com";
 const PASSWORD = "CiTutorRuntime123!";
-const INTERNAL_SECRET = "tutor-runtime-test-secret";
 const screenshotPath = path.resolve("test-results/tutor-runtime-failure.png");
 const tracePath = path.resolve("test-results/tutor-runtime-trace.zip");
 const browserName = process.env.REGRESSION_BROWSER || "chromium";
@@ -90,7 +87,7 @@ async function assertOwnerReachedAgentRuntime() {
   const sql = postgres(process.env.DATABASE_URL, { prepare: false, onnotice: () => {} });
   try {
     const rows = await sql`
-      select owner_id, status
+      select owner_id, status, attempts
       from agent_runtime.runs
       where owner_id = ${USER_ID}
       order by created_at desc
@@ -98,34 +95,30 @@ async function assertOwnerReachedAgentRuntime() {
     assert(rows.length >= 2, "Web requests should create owner-scoped Agent runs");
     assert(rows.every((row) => row.owner_id === USER_ID), "Agent runs must retain the authenticated owner");
     assert(rows.every((row) => row.status === "completed"), "Tutor smoke runs should complete");
+    assert(rows.every((row) => row.attempts === 1), "Tutor runs execute in the chat request on their first attempt");
   } finally {
     await sql.end({ timeout: 5 });
   }
 }
 
+// The tutor runs inside the web app's chat route (no Agent server); only the
+// model endpoint is scripted.
 const modelServer = await startScriptedOpenAIServer();
 Object.assign(process.env, {
-  PORT: AGENT_PORT,
-  HOST: "127.0.0.1",
   AI_PROVIDER: "openai-compatible",
   OPENAI_API_KEY: "fake",
   OPENAI_BASE_URL: modelServer.baseUrl,
   OPENAI_MODEL: "test",
-  PRIMORIA_AGENT_INTERNAL_SECRET: INTERNAL_SECRET,
 });
 
 const { migrateAgentRuntime } = await import("../apps/agent/src/runtime/migrate.mjs");
 await migrateAgentRuntime(process.env.DATABASE_URL);
-const { startAgentServer } = await import("../apps/agent/src/server.mjs");
-const agentRuntime = await startAgentServer();
 
 const web = spawn("pnpm", ["--filter", "@primoria/web", process.env.REGRESSION_WEB_MODE === "production" ? "start" : "dev"], {
   cwd: process.cwd(),
   env: {
     ...process.env,
     PORT: WEB_PORT,
-    PRIMORIA_AGENT_URL: AGENT_URL,
-    PRIMORIA_AGENT_INTERNAL_SECRET: INTERNAL_SECRET,
   },
   stdio: ["ignore", "pipe", "pipe"],
   detached: process.platform !== "win32",
@@ -170,6 +163,27 @@ try {
   await sendMessage(page, "TOOL_DIAGRAM_MARKER");
   await page.getByText("Regression path", { exact: true }).waitFor({ timeout: 45_000 });
 
+  // A chat attachment is uploaded once (in parts) and referenced by URL: the
+  // run request stays small, and the model still gets the file's text.
+  const runBodies = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/copilotkit" && request.method() === "POST") runBodies.push(request.postData() ?? "");
+  });
+  const attachmentText = `# Worksheet\nATTACHMENT_CONTENT_7731 ${"entropy ".repeat(800)}`;
+  const attached = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/chat-attachments" && response.request().method() === "POST");
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "worksheet.md", mimeType: "text/markdown", buffer: Buffer.from(attachmentText) });
+  assert((await attached).status() === 201, "the attachment upload must be accepted");
+  await sendMessage(page, "Summarize my worksheet");
+  await page.locator('[data-copilot-running="false"]').waitFor({ state: "attached", timeout: 45_000 });
+  await delay(500);
+  assert(
+    modelServer.requests.some((body) => JSON.stringify(body.messages).includes("ATTACHMENT_CONTENT_7731")),
+    "the attachment's text must reach the model",
+  );
+  const attachmentRun = runBodies.find((body) => body.includes("/api/chat-attachments/"));
+  assert(attachmentRun, "the run request must reference the uploaded attachment");
+  assert(!attachmentRun.includes("ATTACHMENT_CONTENT_7731") && attachmentRun.length < 64_000, "the run request must not carry the file bytes");
+
   const gateResponse = await page.request.post(`${BASE_URL}/api/learning/course`, { headers: { origin: BASE_URL }, data: { topic: "Python" } });
   assert(gateResponse.status() === 409, `a direct course request must not bypass background preparation (got ${gateResponse.status()}: ${await gateResponse.text()})`);
   await sendMessage(page, "I want to learn Python COURSE_INTAKE_MARKER");
@@ -182,8 +196,18 @@ try {
     const countCourses = async () => Number((await sql`select count(*) as count from courses where owner_id = ${USER_ID}`)[0].count);
     assert(await countCourses() === 0, "presenting questions must not create a course");
     await delay(1000);
+    // While the saved conversation comes back, the welcome screen never
+    // shows, not even for a frame (an observer records any appearance).
+    await page.addInitScript(() => {
+      window.__welcomeSeen = false;
+      new MutationObserver(() => {
+        if (document.querySelector('[data-testid="copilot-welcome-screen"]')) window.__welcomeSeen = true;
+      }).observe(document, { childList: true, subtree: true });
+    });
     await page.reload({ waitUntil: "domcontentloaded" });
     await intake.waitFor({ state: "visible", timeout: 30_000 });
+    await delay(500);
+    assert(await page.evaluate(() => window.__welcomeSeen) === false, "a conversation with history must not flash the welcome screen on reload");
     assert(await intake.locator("fieldset").count() === 3, "question cards must restore from saved chat history");
     await page.route("**/api/knowledge-graph/position", (route) => route.fulfill({ json: { plan: { branch: "positioned", courseContext: { graphId: "linear_algebra", startTopic: { topicId: "t_mit1806_linear_equations_mit1806_matrix_ops" }, targetConceptId: null, targetConceptIds: [], scope: "canonical", learningGoal: null } } } }));
     for (const fieldset of await intake.locator("fieldset").all()) await fieldset.locator('input[type="radio"]').first().check();
@@ -219,6 +243,5 @@ try {
   signalProcess(web, "SIGTERM");
   await delay(750);
   if (web.exitCode === null) signalProcess(web, "SIGKILL");
-  await agentRuntime.close("tutor runtime smoke complete");
   await modelServer.close();
 }

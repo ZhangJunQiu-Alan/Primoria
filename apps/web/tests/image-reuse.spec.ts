@@ -272,3 +272,100 @@ describe("lesson generation reusing a prewarmed image", () => {
     });
   });
 });
+
+describe("material lesson images follow the lesson's sources", () => {
+  const claim: LessonGenerationClaim = {
+    job: {
+      id: "ljob_m", ownerId: "u1", courseId: "crs_m", lessonId: "lsn_m", status: "running", stage: "queued",
+      attempts: 1, maxAttempts: 2, progressCompleted: 0, progressTotal: 0, leaseOwner: "w1", leaseToken: "tok1",
+      leaseExpiresAt: Date.now() + 300_000, heartbeatAt: Date.now(), lastError: null, errorCategory: null,
+      startedAt: Date.now(), completedAt: null, createdAt: Date.now(), updatedAt: Date.now(),
+    },
+    workerId: "w1",
+    leaseToken: "tok1",
+    leaseExpiresAt: Date.now() + 300_000,
+  };
+  const context = (groundingKey: string): LessonGenerationContext => ({
+    course: { id: "crs_m", topic: "union-find", graphId: "mat_0123456789abcdef", language: "en", lessons: [{ id: "lsn_m" }] } as unknown as LessonGenerationContext["course"],
+    lesson: { id: "lsn_m", topicId: "t1" } as unknown as LessonGenerationContext["lesson"],
+    kg,
+    groundingKey,
+  });
+  function contentFor(job: { order: number; type: string; conceptIds?: string[] }) {
+    const title = `${job.type}${job.order}`;
+    if (job.type === "image") {
+      return {
+        order: job.order,
+        title: "Quick-union before and after a union",
+        learningGoal: "See which links a union changes",
+        imageKind: "structure_diagram",
+        prompt: "Two small trees of numbered nodes; an arrow joins one root to the other root.",
+        alt: "Two trees of numbered nodes, with the root of one now pointing to the root of the other.",
+        caption: "A union links the two roots, not the two input nodes.",
+      };
+    }
+    if (job.type === "visual") return { order: job.order, title, description: "d", engine: "mermaid", mermaidDefinition: "flowchart LR\nA-->B" };
+    if (job.type === "quiz") {
+      return {
+        order: job.order,
+        title,
+        questions: (job.conceptIds ?? []).map((conceptId, index) => ({
+          kind: "single", id: `q${index + 1}`, question: `q${index + 1}?`,
+          choices: [{ id: "a", text: "A" }, { id: "b", text: "B" }], correctId: "a", conceptId,
+        })),
+      };
+    }
+    return { order: job.order, title, markdown: `body ${job.order}` };
+  }
+
+  it("reuses the lesson's picture while its sources stay, and draws a new one once they change", async () => {
+    const media = memoryStore();
+    const imageGenerate = vi.fn(async () => png);
+    const run = async (groundingKey: string) => {
+      let published: ImageBlock[] = [];
+      const writerUsers: string[] = [];
+      const store: LessonJobStore = {
+        updateStage: async () => true,
+        incrementProgress: async () => true,
+        loadCheckpoints: async () => [],
+        upsertCheckpoint: async () => true,
+        deleteBatchCheckpoints: async () => true,
+        deletePlanAndDependents: async () => true,
+        publish: async (_fence, lesson) => {
+          published = (lesson.blocks as ImageBlock[]).filter((block) => block.type === "image");
+          return { ok: true };
+        },
+        publishPartial: async () => ({ ok: true }),
+      };
+      await processLessonGenerationJob(claim, {
+        store,
+        loadContext: async () => context(groundingKey),
+        plannerInvoke: async () => ir,
+        writerInvoke: async ({ batch, user }) => {
+          writerUsers.push(user);
+          return (batch as { jobs: { order: number; type: string; conceptIds?: string[] }[] }).jobs.map((job) => contentFor(job));
+        },
+        mediaStore: media.store,
+        imageGenerate,
+      });
+      return { image: published[0], fixed: writerUsers.some((user) => user.includes("FIXED IMAGES")) };
+    };
+
+    const first = await run("g1");
+    expect(imageGenerate).toHaveBeenCalledTimes(1);
+    expect(first.image).toMatchObject({ status: "ready" });
+    expect(first.fixed).toBe(false);
+
+    const same = await run("g1");
+    expect(imageGenerate).toHaveBeenCalledTimes(1);
+    expect(same.fixed).toBe(true);
+    expect(same.image.assetId).toBe(first.image.assetId);
+
+    const changed = await run("g2");
+    expect(imageGenerate).toHaveBeenCalledTimes(2);
+    expect(changed.fixed).toBe(false);
+    expect(changed.image.assetId).not.toBe(first.image.assetId);
+    // Private to the owner either way.
+    expect([...media.rows.values()].every((row) => row.ownerId === "u1" && row.cacheKey.startsWith("owner:u1:src:"))).toBe(true);
+  });
+});

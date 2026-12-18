@@ -21,6 +21,10 @@ export type CheckpointVersions = {
   irVersion: number;
   promptVersion: string;
   compilerVersion: string;
+  /** The lesson's grounding when the checkpoint was written
+   * (courses/lesson-grounding.ts); absent on checkpoints written before it
+   * was recorded, which are not reused. */
+  grounding?: string;
 };
 
 export const CURRENT_CHECKPOINT_VERSIONS: CheckpointVersions = {
@@ -30,11 +34,16 @@ export const CURRENT_CHECKPOINT_VERSIONS: CheckpointVersions = {
 };
 
 /** A stored checkpoint is reusable only when every version matches the running
- * worker (doc §9.2/§9.3). */
+ * worker (doc §9.2/§9.3) and, for isCheckpointReusable, it was written from
+ * the lesson's current grounding. */
 export function isCheckpointCompatible(versions: CheckpointVersions): boolean {
   return (
     versions.irVersion === IR_VERSION &&
     versions.promptVersion === PROMPT_VERSION &&
     versions.compilerVersion === COMPILER_VERSION
   );
+}
+
+export function isCheckpointReusable(versions: CheckpointVersions, grounding: string): boolean {
+  return isCheckpointCompatible(versions) && versions.grounding === grounding;
 }

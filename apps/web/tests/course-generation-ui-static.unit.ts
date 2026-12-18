@@ -110,7 +110,7 @@ async function main() {
   assert(!styles.includes(".course-outline-pill"), "redundant lesson state pill styles are removed");
   assert(!styles.includes(".course-lesson-outline"), "old course detail outline styles are removed");
   assert(courseDetailClient.includes("CourseLessonPendingState"), "course detail shows a waiting state for explicit jumps to generating lessons");
-  assert(courseDetailClient.includes("currentLessonJob?.status !== \"completed\""), "course detail refreshes once a jumped-to lesson finishes generating");
+  assert(courseDetailClient.includes("currentLessonJob?.status === \"completed\" ? currentLesson?.status !== \"generated\""), "course detail refreshes once a jumped-to lesson finishes generating (and when its job stops without publishing; see course-reader-job-lifecycle.spec.ts)");
   assert(tutorNavRail.includes("accountOpen"), "nav rail stores account popover state");
   assert(tutorNavRail.includes("const threadId = createNewThread();"), "nav rail starts new chats by creating a fresh thread");
   assert(tutorNavRail.includes("setCurrentThread(threadId);"), "nav rail updates active chat state immediately");

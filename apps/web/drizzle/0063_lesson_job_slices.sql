@@ -1,0 +1,1 @@
+ALTER TABLE "lesson_generation_jobs" ADD COLUMN "slice_count" integer DEFAULT 0 NOT NULL;

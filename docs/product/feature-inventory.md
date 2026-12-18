@@ -3,7 +3,7 @@
 核对日期：2026-10-25（Asia/Singapore）。代码基线：`703dfe73` 及当前工作区。
 
 2026-10-29 发布前补充核对：更新下方 KG 审批状态、默认定位门禁和路由用例数。
-后续生产发布与验收记录见 [部署记录](../supabase-deployment.md) 和
+后续生产发布与验收记录见 [部署手册](../deployment.md) 和
 [回归记录](../integration-regression-testing.md)；§5 保留原始文档核对时的证据。
 2026-12-09 补充：交互可视化目录新增一维碰撞、开普勒轨道、梯度下降、二叉搜索树和分子轨道能级图，共 54 项。
 
@@ -78,7 +78,7 @@
 | 持久化 Agent | AG-UI 流事件、运行状态、租约、取消、重试、检查点；已有可见/工具输出后不自动重放；管理脚本可检查/取消/恢复/清理运行 | `apps/agent/src/runtime/`；根 `package.json` 的 `agent:runs:*` |
 | 三个后台 Worker | 课时生成；学习进度与掌握度；Facts intake、课后提取及逐讲 KG 作业；有持久化队列、租约、心跳、恢复与失败状态 | `apps/web/src/workers/`、`apps/web/src/lib/courses/`、`apps/web/src/lib/materials/lecture-kg-jobs.ts` |
 | 媒体存储 | 普通课程用全局语义图片缓存；资料课用私有缓存。配置 Storage 时图片字节在私有 `lesson-media` 桶，浏览器经 Web 媒体路由读取；未配置时支持数据库字节存储 | `apps/web/src/lib/ai/media/`、`apps/web/src/app/api/media/assets/[assetId]/route.ts` |
-| 健康与部署 | 存活/就绪检查；就绪涵盖 DB、KG/embedding、队列、Worker 心跳和 Agent；选定 Supabase PostgreSQL + 应用服务器，另有自托管数据库 Compose | `apps/web/src/app/api/health/`、`apps/web/src/lib/health/readiness.ts`、`docker-compose.supabase.yml`、`docker-compose.prod.yml` |
+| 健康与部署 | 存活/就绪检查；就绪涵盖 DB、KG/embedding 和任务队列积压；部署为 Vercel（函数内运行导师和后台任务）+ Supabase PostgreSQL | `apps/web/src/app/api/health/`、`apps/web/src/lib/health/readiness.ts`、`apps/web/vercel.json`、`docs/deployment.md` |
 | 可视化分析 | 渲染遥测、组件可靠性及沙箱需求统计；生产必须启用开关且登录邮箱在白名单 | `/internal/visualization-analytics`；`apps/web/src/lib/telemetry/` |
 | 教学形式实验 | 课时生成可分配解释/媒体形式并记录事件、分析结果；默认关闭，需 `PRIMORIA_METHOD_ARMS=1` | `apps/web/src/lib/courses/lesson-generation-processor.ts`、`apps/web/src/lib/ai/course-generation/{method-arms,lesson-plan-compiler}.ts`、`apps/web/src/lib/analysis/method-outcomes.ts`；[实验约束](../teaching-method-experiment.md) |
 | QA 与评估 | 独立 QA 页面、目录同步/覆盖检查、静态回放、路由用例、TutorBench、隔离 DB/浏览器回归；QA 页面/API 各自有环境门禁，不是常规学习入口 | `apps/web/src/app/qa/`、`apps/web/src/app/api/qa/`、`apps/agent/evals/`、`e2e/`、根及应用 `package.json` |

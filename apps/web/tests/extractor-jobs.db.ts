@@ -9,6 +9,7 @@ import {
   setupTestDb,
   skipWithoutTestDb,
   teardownTestDb,
+  waitPastLease,
 } from "./helpers/test-db";
 
 const NAME = "extractor-jobs.db";
@@ -88,6 +89,48 @@ async function main() {
       ok(reEnqueue.kind === "completed", "completed extraction is not re-run on re-enqueue");
     }
 
+    // ── a write that waited past its lease behind an enqueue's lock-only
+    //    hold on the running job changes nothing ──────────────────────────────
+    {
+      for (const op of ["renew", "complete", "fail"] as const) {
+        const { ownerId, courseId, lessonId } = await freshLesson();
+        await store.enqueueExtractorJob({ ownerId, courseId, lessonId });
+        const claim = await store.claimNextExtractorJob({ workerId: `lapse_${op}` });
+        ok(claim?.job.lessonId === lessonId, `the job is claimed (${op})`);
+        const fence = { jobId: claim!.job.id, workerId: claim!.workerId, leaseToken: claim!.leaseToken };
+        await sql`update extractor_jobs set lease_expires_at = now() + interval '1 second' where id = ${fence.jobId}`;
+        const [{ lease_expires_at: leaseBefore }] = await sql`select lease_expires_at from extractor_jobs where id = ${fence.jobId}`;
+        let release = () => {};
+        let locked = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+        const holder = getDb().transaction(async (tx) => {
+          const again = await store.enqueueExtractorJob({ ownerId, courseId, lessonId }, tx);
+          ok(again.kind === "running", `the enqueue finds the running job (${op})`);
+          locked();
+          await held;
+        });
+        await lockTaken;
+        const writing: Promise<boolean> = op === "renew"
+          ? store.renewExtractorLease(fence.jobId, fence.workerId, fence.leaseToken)
+          : op === "complete"
+            ? store.completeExtractorJob(fence).then((result) => result.ok)
+            : store.failExtractorJob(fence, { error: "late", category: "provider", retryable: true }).then((result) => result.ok);
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await waitPastLease(sql, "extractor_jobs", fence.jobId);
+        release();
+        await holder;
+        ok((await writing) === false, `a lease that lapsed behind the enqueue cannot ${op}`);
+        const [after] = await sql`select status, lease_expires_at from extractor_jobs where id = ${fence.jobId}`;
+        ok(
+          after.status === "running" && new Date(after.lease_expires_at).getTime() === new Date(leaseBefore).getTime(),
+          `the job is unchanged (${op}: ${after.status})`,
+        );
+        // Out of the way of the next claim (an expired running job is reclaimable).
+        await sql`update extractor_jobs set status = 'completed', lease_owner = null, lease_token = null, lease_expires_at = null where id = ${fence.jobId}`;
+      }
+    }
+
     // ── retryable failure requeues; exhausted budget fails permanently ────────
     {
       const { ownerId, courseId, lessonId } = await freshLesson();
@@ -158,6 +201,57 @@ async function main() {
       const [completed] = await sql`select status, source_text, result from profile_fact_intake_jobs where id=${claim.job.id}`;
       ok(completed.status === "completed" && completed.source_text === null, "successful profile intake clears raw source text");
       ok(Number(completed.result.added) === 1, "successful profile intake stores result counts");
+    }
+
+    // ── a profile intake write that waited past its lease behind a repeated
+    //    enqueue's lock-only hold changes nothing ────────────────────────────
+    {
+      const ownerId = "profile_intake_owner_lapse";
+      await seedUser(sql, ownerId);
+      for (const op of ["renew", "complete", "completeTx", "fail"] as const) {
+        const sourceText = `I like proofs (${op}).`;
+        await intakeStore.enqueueProfileFactIntakeJob({ ownerId, sourceKind: "settings", sourceText });
+        const claim = await intakeStore.claimNextProfileFactIntakeJob({ workerId: `profile_lapse_${op}` });
+        ok(claim?.job.ownerId === ownerId, `the intake is claimed (${op})`);
+        const fence = { jobId: claim!.job.id, workerId: claim!.workerId, leaseToken: claim!.leaseToken };
+        await sql`update profile_fact_intake_jobs set lease_expires_at = now() + interval '1 second' where id = ${fence.jobId}`;
+        const [{ lease_expires_at: leaseBefore }] = await sql`select lease_expires_at from profile_fact_intake_jobs where id = ${fence.jobId}`;
+        let release = () => {};
+        let locked = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+        // What a repeated enqueue of the same text does: lock the running job
+        // and leave it as it is.
+        const holder = sql.begin(async (tx) => {
+          const [row] = await tx`select status from profile_fact_intake_jobs where owner_id = ${ownerId} and status in ('queued', 'running') for update`;
+          ok(row?.status === "running", `the enqueue finds the running intake (${op})`);
+          locked();
+          await held;
+        });
+        await lockTaken;
+        const result = { added: 1, reinforced: 0, skipped: 0 };
+        const writing: Promise<boolean> = op === "renew"
+          ? intakeStore.renewProfileFactIntakeLease(fence.jobId, fence.workerId, fence.leaseToken)
+          : op === "complete"
+            // As the processor completes: fence first, then the completion.
+            ? getDb().transaction(async (tx) =>
+                (await intakeStore.lockProfileFactIntakeFence(tx, fence)) && (await intakeStore.completeProfileFactIntakeJobTx(tx, fence, result)))
+            : op === "completeTx"
+              ? getDb().transaction((tx) => intakeStore.completeProfileFactIntakeJobTx(tx, fence, result))
+              : intakeStore.failProfileFactIntakeJob(fence, { error: "late", category: "provider", retryable: true }).then((outcome) => outcome.ok);
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await waitPastLease(sql, "profile_fact_intake_jobs", fence.jobId);
+        release();
+        await holder;
+        ok((await writing) === false, `a lease that lapsed behind the enqueue cannot ${op} the intake`);
+        const [after] = await sql`select status, result, source_text, lease_expires_at from profile_fact_intake_jobs where id = ${fence.jobId}`;
+        ok(
+          after.status === "running" && after.result === null && after.source_text === sourceText &&
+            new Date(after.lease_expires_at).getTime() === new Date(leaseBefore).getTime(),
+          `the intake is unchanged (${op}: ${after.status})`,
+        );
+        await sql`update profile_fact_intake_jobs set status = 'completed', source_text = null, lease_owner = null, lease_token = null, lease_expires_at = null where id = ${fence.jobId}`;
+      }
     }
 
     // ── profile intake retries twice, then fails and clears source ───────────

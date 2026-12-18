@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import type { CodeBlock, Course, CourseBlock, CourseSummary, Lesson, LessonProgress, LessonRole, LessonStatus } from "./types";
 import { summarizeCourse } from "./types";
 import { findCourseCoverUrls } from "./course-cover-lookup";
@@ -6,17 +6,18 @@ import { getCurrentUser } from "../auth/session";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
 import { courses as coursesTable, lessons as lessonsTable } from "../db/schema";
 import { upgradeInteractiveBlock } from "../interactive/payload";
+import { CourseEditConflictError } from "./errors";
 
-export async function saveCourse(course: Course, ownerId?: string | null): Promise<Course> {
+export async function saveCourse(course: Course, ownerId?: string | null, db?: DbOrTx): Promise<Course> {
   const resolvedOwnerId = await requireOwnerId(ownerId, "save course");
-  await saveCourseToDb(course, resolvedOwnerId);
+  await saveCourseToDb(course, resolvedOwnerId, db);
   return course;
 }
 
-export async function getCourse(id: string, ownerId?: string | null): Promise<Course | undefined> {
+export async function getCourse(id: string, ownerId?: string | null, db: DbOrTx = getDb()): Promise<Course | undefined> {
   const resolvedOwnerId = await resolveOwnerId(ownerId);
   if (!resolvedOwnerId) return undefined;
-  return getCourseFromDb(id, resolvedOwnerId);
+  return getCourseFromDb(id, resolvedOwnerId, db);
 }
 
 /** The newest active Course instance for a subject KG, if one exists. Subject
@@ -37,20 +38,26 @@ export async function getCourseByGraph(ownerId: string | null | undefined, graph
   return rowToCourse(row, lessonRows);
 }
 
+/** With `lock` (inside a transaction): the course row is held (FOR KEY SHARE,
+ * as lockCourse) before its lessons are read, so a deletion waits for the
+ * transaction, or has removed it already and none is found. */
 export async function getCourseByScopeKey(
   ownerId: string | null | undefined,
   scopeKey: string,
+  db: DbOrTx = getDb(),
+  lock = false,
 ): Promise<Course | undefined> {
   const resolvedOwnerId = await resolveOwnerId(ownerId);
   if (!resolvedOwnerId) return undefined;
-  const rows = await getDb()
+  const query = db
     .select()
     .from(coursesTable)
     .where(and(eq(coursesTable.ownerId, resolvedOwnerId), eq(coursesTable.scopeKey, scopeKey), isNull(coursesTable.archivedAt)))
     .limit(1);
+  const rows = lock ? await query.for("key share") : await query;
   const row = rows[0];
   if (!row) return undefined;
-  const lessonRows = await getDb().select().from(lessonsTable).where(eq(lessonsTable.courseId, row.id));
+  const lessonRows = await db.select().from(lessonsTable).where(eq(lessonsTable.courseId, row.id));
   return rowToCourse(row, lessonRows);
 }
 
@@ -76,36 +83,44 @@ export async function saveCodeBlockSource(
   code: string,
   ownerId?: string | null,
 ): Promise<{ ok: true; course: Course } | { ok: false; reason: "not_found" | "not_code" }> {
-  const course = await getCourse(courseId, ownerId);
-  if (!course) return { ok: false, reason: "not_found" };
-
-  const existing = course.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === blockId);
-  if (!existing) return { ok: false, reason: "not_found" };
-  if (existing.type !== "code") return { ok: false, reason: "not_code" };
-
-  const prev = existing as CodeBlock;
-  const next: CodeBlock = { ...prev, code, originalCode: prev.originalCode ?? prev.code };
-  const lessons = course.lessons.map((lesson) =>
-    lesson.blocks?.some((block) => block.id === blockId)
-      ? bumpLesson({ ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) })
-      : lesson,
-  );
-  const saved = await saveCourse(bumpCourse({ ...course, lessons }), ownerId);
-  return { ok: true, course: saved };
+  let reason: "not_found" | "not_code" = "not_found";
+  const saved = await editCourseLessons(courseId, ownerId, (course) => {
+    const existing = course.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === blockId);
+    if (!existing) return null;
+    if (existing.type !== "code") {
+      reason = "not_code";
+      return null;
+    }
+    const prev = existing as CodeBlock;
+    const next: CodeBlock = { ...prev, code, originalCode: prev.originalCode ?? prev.code };
+    return course.lessons.map((lesson) =>
+      lesson.blocks?.some((block) => block.id === blockId)
+        ? bumpLesson({ ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) })
+        : lesson,
+    );
+  });
+  return saved ? { ok: true, course: saved } : { ok: false, reason };
 }
 
-export async function insertBlock(courseId: string, block: CourseBlock, atIndex?: number, ownerId?: string | null): Promise<Course | undefined> {
-  const course = await getCourse(courseId, ownerId);
-  if (!course) return undefined;
-  // Only materialized lessons can hold blocks.
-  const generated = sortLessons(course.lessons).filter((lesson) => lesson.blocks !== null);
-  if (generated.length === 0) return undefined;
-  // Resolve the flattened insert position to a (lesson, localIndex) pair.
-  const target = resolveInsertTarget(generated, atIndex);
-  const updatedLessons = course.lessons.map((lesson) =>
-    lesson.id === target.lessonId ? bumpLesson({ ...lesson, blocks: spliceBlock(lesson.blocks ?? [], block, target.localIndex) }) : lesson,
-  );
-  return saveCourse(bumpCourse({ ...course, lessons: updatedLessons }), ownerId);
+/** Insert after the block `afterBlockId` (resolved in the course as it is
+ * when the edit applies), or at the end of the last written lesson. */
+export async function insertBlock(courseId: string, block: CourseBlock, afterBlockId?: string, ownerId?: string | null): Promise<Course | undefined> {
+  return editCourseLessons(courseId, ownerId, (course) => {
+    // Only materialized lessons can hold blocks.
+    const generated = sortLessons(course.lessons).filter((lesson) => lesson.blocks !== null);
+    if (generated.length === 0) return null;
+    let target: { lessonId: string; localIndex: number };
+    if (afterBlockId) {
+      const lesson = generated.find((candidate) => candidate.blocks?.some((existing) => existing.id === afterBlockId));
+      if (!lesson) throw new CourseEditConflictError("anchor_removed");
+      target = { lessonId: lesson.id, localIndex: (lesson.blocks ?? []).findIndex((existing) => existing.id === afterBlockId) + 1 };
+    } else {
+      target = resolveInsertTarget(generated);
+    }
+    return course.lessons.map((lesson) =>
+      lesson.id === target.lessonId ? bumpLesson({ ...lesson, blocks: spliceBlock(lesson.blocks ?? [], block, target.localIndex) }) : lesson,
+    );
+  });
 }
 
 export async function removeBlock(courseId: string, blockId: string, ownerId?: string | null): Promise<Course | undefined> {
@@ -131,17 +146,122 @@ export async function moveBlock(courseId: string, blockId: string, toIndex: numb
 }
 
 export async function archiveCourse(id: string, ownerId?: string | null): Promise<Course | undefined> {
-  const course = await getCourse(id, ownerId);
-  if (!course) return undefined;
-  const archived: Course = { ...course, archivedAt: Date.now(), version: (course.version ?? 1) + 1, updatedAt: Date.now() };
-  return saveCourse(archived, ownerId);
+  return setCourseArchived(id, ownerId, new Date());
 }
 
 export async function unarchiveCourse(id: string, ownerId?: string | null): Promise<Course | undefined> {
-  const course = await getCourse(id, ownerId);
-  if (!course) return undefined;
-  const unarchived: Course = { ...course, archivedAt: null, version: (course.version ?? 1) + 1, updatedAt: Date.now() };
-  return saveCourse(unarchived, ownerId);
+  return setCourseArchived(id, ownerId, null);
+}
+
+/** Only the course row changes: rewriting the whole aggregate would put an
+ * old snapshot of its lessons over a lesson generated meanwhile. */
+async function setCourseArchived(id: string, ownerId: string | null | undefined, archivedAt: Date | null): Promise<Course | undefined> {
+  const resolvedOwnerId = await requireOwnerId(ownerId, "save course");
+  const rows = await getDb()
+    .update(coursesTable)
+    .set({ archivedAt, version: sql`${coursesTable.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(coursesTable.id, id), eq(coursesTable.ownerId, resolvedOwnerId)))
+    .returning({ id: coursesTable.id });
+  if (!rows[0]) return undefined;
+  return getCourseFromDb(id, resolvedOwnerId);
+}
+
+/** Edit some lessons of a course from its current state: the course row is
+ * locked (lesson publication takes the same lock first), the lessons are read
+ * inside the transaction, and only the lessons `edit` replaced are written
+ * (their blocks), so a lesson generated meanwhile is never overwritten.
+ * `edit` returns the new lesson list (unchanged lessons as the same objects),
+ * or null for no change. */
+async function editCourseLessons(
+  courseId: string,
+  ownerId: string | null | undefined,
+  edit: (course: Course) => Lesson[] | null,
+): Promise<Course | undefined> {
+  const resolvedOwnerId = await requireOwnerId(ownerId, "save course");
+  return getDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(coursesTable)
+      .where(and(eq(coursesTable.id, courseId), eq(coursesTable.ownerId, resolvedOwnerId)))
+      .for("update");
+    if (!row) return undefined;
+    const lessonRows = await tx.select().from(lessonsTable).where(eq(lessonsTable.courseId, courseId));
+    const course = rowToCourse(row, lessonRows);
+    const lessons = edit(course);
+    if (!lessons) return undefined;
+    const original = new Set(course.lessons);
+    const statusOf = new Map(course.lessons.map((lesson) => [lesson.id, lesson.status]));
+    for (const lesson of lessons) {
+      if (original.has(lesson)) continue;
+      // A lesson still being written gets its blocks replaced when it is
+      // published: an edit now would be silently lost.
+      if (statusOf.get(lesson.id) !== "generated") throw new CourseEditConflictError("lesson_generating");
+      await tx
+        .update(lessonsTable)
+        .set({ blocks: lesson.blocks ?? null, version: lesson.version ?? 1, updatedAt: new Date(lesson.updatedAt) })
+        .where(and(eq(lessonsTable.id, lesson.id), eq(lessonsTable.courseId, courseId)));
+    }
+    const saved = bumpCourse({ ...course, lessons });
+    await tx
+      .update(coursesTable)
+      .set({ version: saved.version ?? 1, updatedAt: new Date(saved.updatedAt) })
+      .where(eq(coursesTable.id, courseId));
+    return saved;
+  });
+}
+
+/** Lock a course row before changing its lessons or jobs. Deletion,
+ * publication and folder reconciliation lock the course first and then reach
+ * its children (deletion by cascade), so every transaction that changes two
+ * of them starts here and none can wait on a child the other holds. False
+ * when the course is gone (or not the owner's). */
+export async function lockCourse(
+  db: DbOrTx,
+  courseId: string,
+  ownerId: string | null,
+  mode: "key share" | "update" = "key share",
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: coursesTable.id })
+    .from(coursesTable)
+    .where(ownerId ? and(eq(coursesTable.id, courseId), eq(coursesTable.ownerId, ownerId)) : eq(coursesTable.id, courseId))
+    .for(mode);
+  return rows.length > 0;
+}
+
+/** The lesson a quiz submission settles against, locked for the rest of the
+ * transaction; null when the lesson is gone. Taken after lockCourse (course
+ * before lesson, as publication and folder reconciliation take them), it
+ * serializes submissions to one lesson, so each sees the attempts the one
+ * before it committed when deciding completion. */
+export async function lockLessonForQuiz(
+  db: DbOrTx,
+  input: { courseId: string; lessonId: string; ownerId: string },
+): Promise<{ blocks: CourseBlock[]; status: LessonStatus; progress: LessonProgress; role: LessonRole } | null> {
+  const [row] = await db
+    .select({ blocks: lessonsTable.blocks, status: lessonsTable.status, progress: lessonsTable.progress, role: lessonsTable.role })
+    .from(lessonsTable)
+    .where(and(eq(lessonsTable.id, input.lessonId), eq(lessonsTable.courseId, input.courseId), eq(lessonsTable.ownerId, input.ownerId)))
+    .for("no key update");
+  if (!row) return null;
+  return {
+    blocks: (row.blocks as CourseBlock[] | null) ?? [],
+    status: row.status as LessonStatus,
+    progress: row.progress as LessonProgress,
+    role: row.role as LessonRole,
+  };
+}
+
+/** A lesson's status in this transaction; null when the lesson is gone. */
+export async function readLessonStatus(
+  db: DbOrTx,
+  input: { courseId: string; lessonId: string; ownerId: string },
+): Promise<LessonStatus | null> {
+  const [row] = await db
+    .select({ status: lessonsTable.status })
+    .from(lessonsTable)
+    .where(and(eq(lessonsTable.id, input.lessonId), eq(lessonsTable.courseId, input.courseId), eq(lessonsTable.ownerId, input.ownerId)));
+  return (row?.status as LessonStatus | undefined) ?? null;
 }
 
 export async function deleteCourse(id: string, ownerId?: string | null): Promise<boolean> {
@@ -160,17 +280,16 @@ async function mutateBlocks(
   ownerId: string | null | undefined,
   transform: (lesson: Lesson) => Lesson | null,
 ): Promise<Course | undefined> {
-  const course = await getCourse(courseId, ownerId);
-  if (!course) return undefined;
-  let changed = false;
-  const lessons = course.lessons.map((lesson) => {
-    const next = transform(lesson);
-    if (!next) return lesson;
-    changed = true;
-    return bumpLesson(next);
+  return editCourseLessons(courseId, ownerId, (course) => {
+    let changed = false;
+    const lessons = course.lessons.map((lesson) => {
+      const next = transform(lesson);
+      if (!next) return lesson;
+      changed = true;
+      return bumpLesson(next);
+    });
+    return changed ? lessons : null;
   });
-  if (!changed) return undefined;
-  return saveCourse(bumpCourse({ ...course, lessons }), ownerId);
 }
 
 function sortLessons(lessons: Lesson[]): Lesson[] {
@@ -226,6 +345,38 @@ async function requireOwnerId(ownerId: string | null | undefined, action: string
 /** Insert a single planned (unmaterialized) lesson — used by the learning-progress
  * confirm flow to add a remediation lesson without re-saving the whole course. The
  * id is deterministic so a double-accept is a no-op; the existing row is returned. */
+/** Where a remediation of `afterLessonId` goes in the course as it is now:
+ * halfway between that lesson and the one after it, or after the last lesson
+ * when it has no successor (or is gone). The caller holds the course lock
+ * (FOR UPDATE), so no other insertion takes the same place meanwhile. When the
+ * two keys leave no distinct midpoint, the course's lessons are renumbered
+ * 1..n in their current order first. */
+export async function remediationSortKey(
+  db: DbOrTx,
+  input: { courseId: string; ownerId: string; afterLessonId: string | null },
+): Promise<number> {
+  const ordered = await db
+    .select({ id: lessonsTable.id, sortKey: lessonsTable.sortKey })
+    .from(lessonsTable)
+    .where(and(eq(lessonsTable.courseId, input.courseId), eq(lessonsTable.ownerId, input.ownerId)))
+    .orderBy(asc(lessonsTable.sortKey), asc(lessonsTable.id));
+  const index = input.afterLessonId ? ordered.findIndex((lesson) => lesson.id === input.afterLessonId) : -1;
+  if (index === -1) return (ordered.at(-1)?.sortKey ?? 0) + 1;
+  const current = ordered[index].sortKey;
+  const next = ordered[index + 1]?.sortKey;
+  if (next === undefined) return current + 1;
+  const midpoint = (current + next) / 2;
+  if (midpoint > current && midpoint < next) return midpoint;
+  for (const [position, lesson] of ordered.entries()) {
+    if (lesson.sortKey === position + 1) continue;
+    await db
+      .update(lessonsTable)
+      .set({ sortKey: position + 1 })
+      .where(and(eq(lessonsTable.ownerId, input.ownerId), eq(lessonsTable.id, lesson.id)));
+  }
+  return index + 1.5;
+}
+
 export async function insertPlannedLesson(input: {
   id: string;
   courseId: string;
@@ -336,10 +487,10 @@ export async function updateLessonTitleAndDescriptionIfUnchanged(input: {
   return rows.length > 0;
 }
 
-async function saveCourseToDb(course: Course, ownerId: string) {
+async function saveCourseToDb(course: Course, ownerId: string, db?: DbOrTx) {
   const courseRow = courseToRow(course, ownerId);
   const lessonRows = course.lessons.map((lesson) => lessonToRow(lesson, course.id, ownerId));
-  await getDb().transaction(async (tx) => {
+  const write = async (tx: DbOrTx) => {
     await tx
       .insert(coursesTable)
       .values(courseRow)
@@ -398,14 +549,15 @@ async function saveCourseToDb(course: Course, ownerId: string) {
           ? and(eq(lessonsTable.courseId, course.id), notInArray(lessonsTable.id, keepIds))
           : eq(lessonsTable.courseId, course.id),
       );
-  });
+  };
+  await (db ? write(db) : getDb().transaction(write));
 }
 
-async function getCourseFromDb(id: string, ownerId: string): Promise<Course | undefined> {
-  const rows = await getDb().select().from(coursesTable).where(eq(coursesTable.id, id)).limit(1);
+async function getCourseFromDb(id: string, ownerId: string, db: DbOrTx = getDb()): Promise<Course | undefined> {
+  const rows = await db.select().from(coursesTable).where(eq(coursesTable.id, id)).limit(1);
   const row = rows[0];
   if (!row || row.ownerId !== ownerId) return undefined;
-  const lessonRows = await getDb().select().from(lessonsTable).where(eq(lessonsTable.courseId, id));
+  const lessonRows = await db.select().from(lessonsTable).where(eq(lessonsTable.courseId, id));
   return rowToCourse(row, lessonRows);
 }
 

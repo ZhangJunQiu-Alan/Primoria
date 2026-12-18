@@ -1,9 +1,10 @@
+import { clampTimeoutToBudget, withBudgetSignal } from "../runtime/budget";
 import { createHash } from "node:crypto";
 
 import { eq, sql } from "drizzle-orm";
 
 import { createUtilityModel } from "../ai/deepagent/model";
-import { getDb } from "../db/client";
+import { getDb, type DbOrTx } from "../db/client";
 import { generatedTopicGraphs } from "../db/schema";
 import type { ConceptPrerequisiteEdge, ConceptVisual, TopicConcept, TopicGraph, TopicNode } from "./topic-graph";
 
@@ -48,13 +49,14 @@ export const GENERATED_GRAPH_TIMEOUT_MS = 90_000;
 export type GraphModelInvoker = (input: { system: string; user: string; signal?: AbortSignal }) => Promise<string>;
 
 const defaultInvoker: GraphModelInvoker = async ({ system, user, signal }) => {
-  const model = createUtilityModel({}, { maxTokens: 8192, timeoutMs: 90_000 });
+  // Inside a job or background budget the call may not outlive it.
+  const model = createUtilityModel({}, { maxTokens: 8192, timeoutMs: clampTimeoutToBudget(GENERATED_GRAPH_TIMEOUT_MS) });
   const response = await model.invoke(
     [
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { signal },
+    { signal: withBudgetSignal(signal) },
   );
   return typeof response.content === "string" ? response.content : JSON.stringify(response.content);
 };
@@ -262,9 +264,9 @@ export async function generateTopicGraph(
   }
 }
 
-export async function getGeneratedGraphById(graphId: string): Promise<TopicGraph | null> {
+export async function getGeneratedGraphById(graphId: string, db: DbOrTx = getDb()): Promise<TopicGraph | null> {
   if (!graphId.startsWith(GENERATED_GRAPH_PREFIX)) return null;
-  const rows = await getDb()
+  const rows = await db
     .select({ graph: generatedTopicGraphs.graph })
     .from(generatedTopicGraphs)
     .where(eq(generatedTopicGraphs.graphId, graphId))

@@ -1,21 +1,52 @@
 # Primoria Agent
 
-Self-hosted Node/AG-UI runtime for the Primoria AI Tutor. It invokes the open-source LangGraph/deepagents graph in `apps/agent/src/graph.mjs` directly and does not use the commercial LangGraph Agent Server.
+The Primoria AI Tutor as a library: the open-source LangGraph/deepagents graph in
+`apps/agent/src/graph.mjs` plus a durable run runtime. It does not use the
+commercial LangGraph Agent Server, and it has no server of its own: the web app
+runs it in-process through the package export `@primoria/agent/runtime/inline`
+(`src/runtime/inline.mjs`).
 
-## Local Development
+## How a run works
 
-From the repository root:
+1. `/api/copilotkit` (web) validates the AG-UI input and calls `startTutorRun`,
+   which creates the run row in `agent_runtime.runs` (idempotent per run id and
+   owner) already claimed by this instance, so no other executor ever sees it
+   queued. A repeated request for an existing run only streams it: the run
+   is executed by the request that created it or by the job executor.
+2. `executeClaimedRun` (`src/runtime/runner.mjs`) streams the graph, maps its
+   events to AG-UI, and appends them to `agent_runtime.events` under the run's
+   lease (30 s, heartbeat every 10 s).
+3. The browser stream (`streamTutorRunEvents`) reads the events back from the
+   database. Stop (`cancelTutorRunsForClientThread`) is authoritative: it marks
+   the run (no event can be appended after it, and the run ends `cancelled`
+   whichever way it ends), aborts it at once when it runs on the same
+   instance, and otherwise at the running instance's next heartbeat. It covers
+   the runs whose request arrived before the stop (`runs.requested_at`), never
+   a newer message on the thread, and it is recorded in
+   `agent_runtime.thread_stops`: a run whose request was still being prepared
+   is created already cancelled. Creating a run and stopping its thread take
+   the same per-thread lock, so no executor can claim a stopped run.
+4. A retryable failure before any output requeues the run; the web request
+   runs it again after the backoff (`resumeTutorRun`), and otherwise the job
+   executor picks it up (`claimNextTutorRun` / `executeTutorRun`). A run that
+   already produced output fails explicitly instead of replaying side effects.
+   Stale-run recovery decides each run under its row lock, so it never races
+   an event being written; every executor write needs a live lease, so a
+   stalled instance cannot finish a run recovery already owns.
+5. A run that ends releases what it no longer needs: its LangGraph
+   checkpoints (a run's checkpoint thread is its run id) and the inline image
+   data in its input (`releaseFinishedRun`, then `released_at` is set; such a
+   run can no longer be retried with `runs:admin retry`). The sweep releases
+   any an instance missed (`compactFinishedRuns`), and the Supabase Cron tick
+   asks for a sweep while one is left. Rows and events are deleted after
+   `AGENT_RUN_RETENTION_DAYS` (default 30).
+6. Reconnecting chats get the learner's saved conversation from the web app
+   (`connect` replays it as one `MESSAGES_SNAPSHOT`; `snapshotMessages` drops
+   rows the AG-UI schema rejects).
 
-```bash
-pnpm install
-cp apps/web/.env.local apps/agent/.env
-pnpm --filter @primoria/agent dev
-```
-
-The dev script loads `apps/agent/.env`, applies the `agent_runtime` migration,
-and starts `src/server.mjs` with Node watch mode on `http://localhost:2024`.
-
-The Next.js app uses `PrimoriaHttpAgent` to send AG-UI input to `POST /agent`. Runs, emitted events, leases, cancellation state, and LangGraph checkpoints are persisted in PostgreSQL's `agent_runtime` schema.
+LangGraph checkpoints live in the same schema. `pnpm --filter @primoria/agent db:migrate`
+(part of the root `pnpm db:bootstrap`) applies the `agent_runtime` migrations and
+the checkpoint schema.
 
 ## Runtime Boundary
 
@@ -40,7 +71,7 @@ The catalog-first visualization contract is documented in
 
 ## Required Environment
 
-The agent needs the same model-provider settings as the web app:
+The tutor reads the same model-provider settings as the web app:
 
 ```bash
 AI_PROVIDER=openai-compatible
@@ -60,17 +91,17 @@ ANTHROPIC_MODEL=your-model
 
 `DATABASE_URL` is required. Agent-owned runtime tables and checkpoints use the isolated `agent_runtime` schema; bounded course-card reads still use App tables. Course creation remains Web-owned.
 
-`AGENT_RUN_POLL_MS` (250) and `AGENT_RUN_POLL_MAX_MS` (30000) set the base and maximum idle claim intervals in milliseconds. Empty claims double the delay with jitter and a successful claim resets it. An HTTP request that queues a run wakes the local worker immediately.
+`AGENT_RUN_MAX_ATTEMPTS` (2) caps automatic retries of a run that has not produced output yet. `AGENT_DATABASE_POOL_MAX` sizes the runtime's own pools inside each web function (2 on Vercel).
 
 Provider credentials are server-owned; there is no client BYOK path. The
-Agent uses `AI_MODEL_TUTOR` when set, otherwise its configured provider default
+tutor uses `AI_MODEL_TUTOR` when set, otherwise its configured provider default
 (`OPENAI_MODEL` or `ANTHROPIC_MODEL`). For DeepSeek, use
 `AI_MODEL_TUTOR=deepseek-flash`; this keeps Tutor independent of the Web's
 `deepseek-v4-pro` course-generation default. Web-only stage-1 utilities may use
 `AI_MODEL_FAST`, while content-rich interactive configuration may use
 `AI_MODEL_CONTENT`.
 
-For local development, use the same Docker Compose database as the web app:
+The tests use the same local Docker Compose database as the web app:
 
 ```bash
 docker compose up -d postgres

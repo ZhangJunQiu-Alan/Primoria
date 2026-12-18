@@ -207,7 +207,8 @@ const publicRunDir = path.join(repoRoot, "apps/web/public/qa-results", runId);
 await mkdir(publicRunDir, { recursive: true });
 await writeFile(path.join(publicRunDir, "prompts.json"), JSON.stringify(prompts, null, 2), "utf8");
 
-const { graph } = await import(pathToFileURL(path.join(repoRoot, "apps/agent/src/graph.mjs")).href);
+const { createPrimoriaGraph } = await import(pathToFileURL(path.join(repoRoot, "apps/agent/src/graph.mjs")).href);
+const graph = createPrimoriaGraph();
 const results = [];
 for (let i = 0; i < prompts.length; i++) {
   results.push(await runPrompt(graph, prompts[i], i, publicRunDir));

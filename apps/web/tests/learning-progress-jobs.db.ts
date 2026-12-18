@@ -9,6 +9,7 @@ import {
   setupTestDb,
   skipWithoutTestDb,
   teardownTestDb,
+  waitPastLease,
 } from "./helpers/test-db";
 import type { LearningDecision } from "../src/lib/courses/learning-progress-decider";
 
@@ -90,6 +91,13 @@ async function main() {
       const stale = { jobId: claim1.job.id, workerId: claim1.workerId, leaseToken: claim1.leaseToken };
       ok(!(await store.renewLearningProgressLease(stale.jobId, stale.workerId, stale.leaseToken)), "old token cannot heartbeat");
       ok(!(await store.updateLearningProgressStage(stale, "mastery")), "old token cannot update stage");
+      const { getDb } = await import("../src/lib/db/client");
+      ok(!(await getDb().transaction((tx) => store.lockLearningProgressFence(stale, tx))), "old token cannot take the mastery-write lock");
+      const current = { jobId: claim2!.job.id, workerId: "wd", leaseToken: claim2!.leaseToken };
+      ok(await getDb().transaction((tx) => store.lockLearningProgressFence(current, tx)), "the live lease takes the mastery-write lock");
+      await sql`update learning_progress_jobs set lease_expires_at = now() - interval '1 second' where id=${claim2!.job.id}`;
+      ok(!(await getDb().transaction((tx) => store.lockLearningProgressFence(current, tx))), "an expired lease cannot write mastery");
+      await sql`update learning_progress_jobs set lease_expires_at = now() + interval '2 minutes' where id=${claim2!.job.id}`;
       ok((await store.completeLearningProgressJobWithDecision(stale, remediationDecision())).ok === false, "old token cannot complete");
 
       // Active token completes with a pending decision.
@@ -164,6 +172,51 @@ async function main() {
       ok(enq.kind === "queued", "remediation lesson is enqueued for generation");
       const genJob = await lessonJobs.getLessonGenerationJobByLessonId(remId, ownerId);
       ok(genJob?.lessonId === remId, "a lesson generation job exists for the remediation lesson");
+    }
+
+    // ── a write that waited past its lease behind an enqueue's lock-only
+    //    hold on the running job changes nothing ──────────────────────────────
+    {
+      const { getDb } = await import("../src/lib/db/client");
+      for (const op of ["renew", "complete", "fail", "stage"] as const) {
+        const { ownerId, courseId, lessonId } = await freshLesson();
+        await store.enqueueLearningProgressJob({ ownerId, courseId, lessonId });
+        const claim = await store.claimNextLearningProgressJob({ workerId: `lapse_${op}` });
+        ok(claim?.job.lessonId === lessonId, `the job is claimed (${op})`);
+        const fence = { jobId: claim!.job.id, workerId: claim!.workerId, leaseToken: claim!.leaseToken };
+        await sql`update learning_progress_jobs set lease_expires_at = now() + interval '1 second' where id = ${fence.jobId}`;
+        const [{ lease_expires_at: leaseBefore, stage: stageBefore }] = await sql`select lease_expires_at, stage from learning_progress_jobs where id = ${fence.jobId}`;
+        let release = () => {};
+        let locked = () => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+        const holder = getDb().transaction(async (tx) => {
+          const again = await store.enqueueLearningProgressJob({ ownerId, courseId, lessonId }, tx);
+          ok(again.kind === "running", `the enqueue finds the running job (${op})`);
+          locked();
+          await held;
+        });
+        await lockTaken;
+        const writing: Promise<boolean> = op === "renew"
+          ? store.renewLearningProgressLease(fence.jobId, fence.workerId, fence.leaseToken)
+          : op === "complete"
+            ? store.completeLearningProgressJobWithDecision(fence, remediationDecision()).then((result) => result.ok)
+            : op === "fail"
+              ? store.failLearningProgressJob(fence, { error: "late", category: "provider", retryable: true }).then((result) => result.ok)
+              : store.updateLearningProgressStage(fence, stageBefore === "mastery" ? "deciding" : "mastery");
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await waitPastLease(sql, "learning_progress_jobs", fence.jobId);
+        release();
+        await holder;
+        ok((await writing) === false, `a lease that lapsed behind the enqueue cannot ${op}`);
+        const [after] = await sql`select status, stage, lease_expires_at from learning_progress_jobs where id = ${fence.jobId}`;
+        ok(
+          after.status === "running" && after.stage === stageBefore && new Date(after.lease_expires_at).getTime() === new Date(leaseBefore).getTime(),
+          `the job is unchanged (${op}: ${after.status})`,
+        );
+        // Out of the way of the next claim (an expired running job is reclaimable).
+        await sql`update learning_progress_jobs set status = 'completed', lease_owner = null, lease_token = null, lease_expires_at = null where id = ${fence.jobId}`;
+      }
     }
 
     // ── fail / retry ─────────────────────────────────────────────────────────

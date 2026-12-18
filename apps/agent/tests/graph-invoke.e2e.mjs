@@ -35,7 +35,8 @@ process.env.OPENAI_BASE_URL = `http://127.0.0.1:${server.address().port}/v1`;
 process.env.OPENAI_MODEL = "test";
 process.env.AI_MODEL_TUTOR = "deepseek-flash";
 
-const { graph } = await import("../src/graph.mjs");
+const { createPrimoriaGraph } = await import("../src/graph.mjs");
+const graph = createPrimoriaGraph();
 const { HumanMessage, AIMessage, ToolMessage } = await import("@langchain/core/messages");
 
 const BIG = "z".repeat(9000);

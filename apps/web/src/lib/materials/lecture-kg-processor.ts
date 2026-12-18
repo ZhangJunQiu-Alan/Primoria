@@ -3,10 +3,11 @@ import { and, eq } from "drizzle-orm";
 import { ContextError, IrParseError, LeaseLostError } from "../ai/course-generation/generation-errors";
 import { createUtilityModel } from "../ai/deepagent/model";
 import { getDb } from "../db/client";
+import { clampTimeoutToBudget, isBudgetStop, throwIfBudgetExhausted, withBudgetSignal } from "../runtime/budget";
 import { learningMaterials, materialSubgraphs } from "../db/schema";
 import { toLectureSubgraph, type LectureSubgraph } from "./folder-graph";
 import { assembleState, loadFolderLectures, rebuildFolderGraph } from "./folder-graph-store";
-import { completeLectureKgJobTx, setMaterialKgStatus, type LectureKgClaim, type LectureKgFence } from "./lecture-kg-jobs";
+import { completeLectureKgJobTx, lockLectureKgPublication, setMaterialKgStatus, type LectureKgClaim, type LectureKgFence } from "./lecture-kg-jobs";
 import {
   buildLectureOrderUserPrompt,
   LECTURE_ORDER_SYSTEM_PROMPT,
@@ -31,15 +32,15 @@ import { listMaterialChunks } from "./store";
 
 export type LectureKgDeps = {
   invokeGraph: MaterialGraphModelInvoker;
-  invokeOrder: (input: { system: string; user: string }) => Promise<string>;
+  invokeOrder: (input: { system: string; user: string; signal?: AbortSignal }) => Promise<string>;
 };
 
-const defaultOrderInvoker: LectureKgDeps["invokeOrder"] = async ({ system, user }) => {
+const defaultOrderInvoker: LectureKgDeps["invokeOrder"] = async ({ system, user, signal }) => {
   const model = createUtilityModel({}, { maxTokens: 64, timeoutMs: 20_000 });
   const response = await model.invoke([
     { role: "system", content: system },
     { role: "user", content: user },
-  ]);
+  ], { signal });
   return typeof response.content === "string" ? response.content : JSON.stringify(response.content);
 };
 
@@ -49,19 +50,26 @@ export type LectureKgOutcome = { materialId: string; folderId: string; status: "
 
 const MAX_EXISTING_CONCEPTS = 300;
 
+// The call ends at its own timeout or when the job's slice stops it (time up
+// or lease lost), whichever comes first; a stop surfaces as the slice's reason.
 async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const timeoutMs = clampTimeoutToBudget(ms);
   const controller = new AbortController();
+  const signal = withBudgetSignal(controller.signal) ?? controller.signal;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      run(controller.signal),
+      run(signal),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          reject(new Error(`lecture graph timed out after ${ms}ms`));
-        }, ms);
+          reject(new Error(`lecture graph timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
       }),
     ]);
+  } catch (error) {
+    throwIfBudgetExhausted();
+    throw error;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -73,6 +81,9 @@ function conceptNames(subgraph: LectureSubgraph | undefined): string[] {
 
 async function finishSkipped(claim: LectureKgClaim, fence: LectureKgFence, materialId: string, folderId: string): Promise<LectureKgOutcome> {
   await getDb().transaction(async (tx) => {
+    if (!(await lockLectureKgPublication(tx, fence, { materialId, folderId }))) {
+      throw new LeaseLostError("lease lost before skipping lecture KG job");
+    }
     await setMaterialKgStatus(tx, claim.job.ownerId, materialId, "skipped");
     if (!(await completeLectureKgJobTx(tx, fence))) throw new LeaseLostError("lease lost before skipping lecture KG job");
   });
@@ -136,16 +147,32 @@ export async function processLectureKgJob(claim: LectureKgClaim, deps: LectureKg
         const answer = await deps.invokeOrder({
           system: LECTURE_ORDER_SYSTEM_PROMPT,
           user: buildLectureOrderUserPrompt(outlines, { title: material.title, concepts: conceptNames(subgraph) }),
+          signal: withBudgetSignal(),
         });
         const after = parseLectureOrder(answer, others.length);
         if (after !== null) position = positionAfter(others.map((entry) => entry.position), after);
       } catch (error) {
+        // Ordering is optional; running out of time or losing the lease is not.
+        throwIfBudgetExhausted();
+        if (isBudgetStop(error)) throw error;
         console.warn("[lecture-kg] AI ordering skipped:", error instanceof Error ? error.message : error);
       }
     }
   }
 
   await getDb().transaction(async (tx) => {
+    // Locks first, lease checked against the clock: a lapsed run publishes
+    // nothing, and no successor in the folder starts until this commits.
+    if (!(await lockLectureKgPublication(tx, fence, { materialId, folderId: material.folderId }))) {
+      throw new LeaseLostError("lease lost before publishing lecture KG");
+    }
+    // The learner may have ordered the folder while the model ran: a manual
+    // position always wins over the AI's (read under the material's lock).
+    const [current] = await tx
+      .select({ orderSource: learningMaterials.orderSource })
+      .from(learningMaterials)
+      .where(eq(learningMaterials.id, materialId));
+    if (current?.orderSource !== "upload") position = null;
     const now = new Date();
     await tx
       .insert(materialSubgraphs)

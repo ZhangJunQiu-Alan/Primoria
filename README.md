@@ -53,8 +53,8 @@ not approval. The exact graph list, counts, and review boundary live in
 
 This is a pnpm monorepo:
 
-- `apps/web` - Next.js app: UI, API routes, auth, DB access, course generation, workers, and CopilotKit integration.
-- `apps/agent` - LangGraph/deepagents tutor runtime serving the `primoria_tutor` graph.
+- `apps/web` - Next.js app: UI, API routes, auth, DB access, course generation, the background job executor, and CopilotKit integration. It is the only deployed process.
+- `apps/agent` - LangGraph/deepagents tutor runtime (the `primoria_tutor` graph) as a library: the web app runs it in-process through `@primoria/agent/runtime/inline`.
 - `packages/contracts` - shared artifact, chat, and stream contracts.
 - `packages/memory` - optional memory-provider package integration.
 - `data/knowledge-graphs/source` - committed source-of-truth KG JSON files and sidecars.
@@ -131,10 +131,10 @@ ANTHROPIC_MODEL=your-model
 
 Primoria persistence is Postgres-first. Courses, lessons, auth/session data, chat history, lesson jobs, learning events, concept mastery, learner facts, personal progression, achievements, and media assets are stored in Postgres.
 
-The selected shared database is Supabase PostgreSQL. See
-[`docs/supabase-deployment.md`](docs/supabase-deployment.md) for connection,
-role, TLS and deployment instructions. With the private `.env.supabase` file,
-root `pnpm dev`, `pnpm start` and database commands select that database.
+The production database is Supabase PostgreSQL. See
+[`docs/deployment.md`](docs/deployment.md) for connection, role, TLS and
+deployment instructions. With the private `.env.supabase` file, root
+`pnpm dev`, `pnpm start` and database commands select that database.
 Explicit environment connections still override this for isolated tests.
 
 Offline local development can use the Docker Compose database in this repository.
@@ -160,22 +160,11 @@ docker compose up -d postgres
 The local `primoria_dev` password is only for the Docker development database.
 Data is stored in the named Docker volume `primoria-postgres-data`.
 
-The old private Tencent Cloud tunnel is no longer the default local path. Use it
-only when intentionally targeting that remote database:
-
-```bash
-DATABASE_URL="postgresql://primoria_app:[db-password]@127.0.0.1:15432/primoria"
-DATABASE_SSL=false
-ssh -N -L 15432:127.0.0.1:5432 ubuntu@<server>
-```
-
-Server deployments on the same Tencent Cloud host should use `127.0.0.1:5432`
-directly instead of opening port 5432 to the public internet.
 For a remote direct connection to a managed Postgres service that requires SSL,
 set `DATABASE_SSL=require`.
 
 Check the connection and bootstrap all database schemas. This is the only
-schema initialization command for local Docker and production deployments:
+schema initialization command for local Docker and production databases:
 
 ```bash
 pnpm --filter @primoria/web db:check
@@ -308,17 +297,18 @@ Business setup still required in the Tencent Cloud console:
 
 ### AI Tutor Agent
 
-The web app talks to Primoria's self-hosted AG-UI Agent runtime through CopilotKit:
-
-```bash
-PRIMORIA_AGENT_URL=http://localhost:2024
-# Required in production on both Web and Agent; local development has a shared fallback.
-PRIMORIA_AGENT_INTERNAL_SECRET=<long-random-secret>
-```
-
-If unset, the web route defaults to `http://localhost:2024`. The service uses
-the open-source LangGraph library directly; it does not use LangGraph Agent
-Server, LangSmith Deployment, Redis, or a LangGraph production license.
+The tutor runs inside the web app. `/api/copilotkit` validates the CopilotKit
+request, stores the run in `agent_runtime.runs`, executes the LangGraph graph in
+the same function, and streams the run's AG-UI events from
+`agent_runtime.events`. CopilotKit's in-memory thread runner is replaced by a
+stateless one, so nothing about one learner's runs stays in a warm function.
+Stop is recorded in the database and works from any instance, even before the
+run has been stored; a run whose learner disconnected is stopped too. A
+transient model error before any output is retried in the same request, and a
+run still going near the function's time limit is stopped and reported. No
+agent URL or agent secret is needed. The service uses the open-source LangGraph library
+directly; it does not use LangGraph Agent Server, LangSmith Deployment, Redis,
+or a LangGraph production license.
 
 Provider credentials are server-owned. Primoria does not support BYOK; clients
 cannot choose a provider, base URL, or API key. UI/content-language and learning
@@ -351,18 +341,20 @@ PRIMORIA_INTERNAL_EMAILS=operator@example.com
 
 ### Full Local Stack
 
-The root dev script runs every `dev:*` script in parallel: web app, Primoria Agent runtime, lesson-generation worker, learning-progress worker, and extractor worker.
-
 ```bash
 docker compose up -d postgres
 pnpm dev
 ```
 
-Expected services:
-
-- Web app: `http://localhost:3000`
-- Primoria Agent runtime: `http://localhost:2024`
-- Background workers: run in the terminal process and require `DATABASE_URL`.
+`pnpm dev` applies the schemas, then runs the web app (`http://localhost:3000`)
+and a local stand-in for the production cron (`jobs:cron`, a sweep every
+minute). There are no other processes: the tutor runs inside the web app, and
+background jobs (lesson generation, learning progress, fact extraction, profile
+intake, lecture knowledge graphs) run in the app's own executor route
+`/api/internal/jobs/run`, which each enqueue kicks over loopback. On the shared
+managed database (`.env.supabase`), set `PRIMORIA_JOB_DISPATCH=off` in
+`apps/web/.env.local` so this checkout leaves production's jobs to production
+(see [docs/deployment.md](docs/deployment.md)).
 
 Route entry points: `/welcome` is the public landing page; `/` is the signed-in
 app home and redirects signed-out visitors through `/login`. Signing out
@@ -371,16 +363,11 @@ returns to `/welcome`.
 ### Individual Processes
 
 ```bash
-# Web app only. AI Tutor still needs PRIMORIA_AGENT_URL to point at a running agent.
+# Web app only (tutor and jobs included)
 pnpm --filter @primoria/web dev
 
-# Primoria Agent runtime only. Applies its runtime migration before starting.
-pnpm --filter @primoria/agent dev
-
-# Background workers.
-pnpm --filter @primoria/web worker:lesson-generation
-pnpm --filter @primoria/web worker:learning-progress
-pnpm --filter @primoria/web worker:extractor
+# Safety-net sweep for stuck jobs (optional locally; --once for a single pass)
+pnpm --filter @primoria/web jobs:cron
 ```
 
 ## Common Commands
@@ -468,16 +455,13 @@ pnpm test:widget:e2e
 # Full deterministic regression gate (fast + build/budgets + isolated DB/browser)
 pnpm test:regression
 
-# Nightly/release topology gate; requires a working Docker daemon.
-pnpm test:regression:compose
-
 # Agent package and offline real-graph checks
 node --check apps/agent/src/graph.mjs
 pnpm --filter @primoria/agent typecheck
 pnpm test:agent
 pnpm test:agent:integration
 
-# Agent run-store, owner isolation, retention, and real HTTP/SSE integration (isolated TEST_DATABASE_URL)
+# Agent run-store, owner isolation, retention, and the in-process runtime (isolated TEST_DATABASE_URL)
 pnpm --filter @primoria/agent test:runtime:db
 
 # Production dependency audit; fails on high/critical advisories
@@ -488,86 +472,66 @@ pnpm --filter @primoria/web build
 pnpm --filter @primoria/web bundle:check
 ```
 
-The learning-path smoke requires `CI_LEARNING_SMOKE=1` and a test `DATABASE_URL`; seed it first with `pnpm --filter @primoria/web exec tsx scripts/seed-ci-learning-smoke.ts`. It exercises real sign-in, course rendering, quiz grading, lesson completion, and progress/extractor job persistence without calling an external model. The onboarding smoke uses an isolated account, explicit KG anchor, real lesson-generation worker, and local scripted Planner/Writer model to verify the path through a readable generated first lesson.
+The learning-path smoke requires `CI_LEARNING_SMOKE=1` and a test `DATABASE_URL`; seed it first with `pnpm --filter @primoria/web exec tsx scripts/seed-ci-learning-smoke.ts`. It exercises real sign-in, course rendering, quiz grading, lesson completion, and progress/extractor job persistence without calling an external model. The onboarding smoke uses an isolated account, explicit KG anchor, the real job executor (kicked over loopback, as on Vercel), and local scripted Planner/Writer model to verify the path through a readable generated first lesson.
 
 For routine feature completion, prefer `pnpm test:regression`: it manages isolated
 database clones, seeds, and all five browser scenarios. Approved scope, local
 prerequisites, verification records, and external release blockers are in
 [`docs/integration-regression-testing.md`](docs/integration-regression-testing.md).
 
-## Deployment (Single Server)
+## Deployment (Vercel + Supabase)
 
-For the selected Supabase database, use `docker-compose.supabase.yml` and
-[`docs/supabase-deployment.md`](docs/supabase-deployment.md). The instructions
-below describe the self-hosted PostgreSQL alternative.
+Production runs on Vercel Hobby (one Next.js project, functions in `sin1`,
+fluid compute, 300 s per function) with Supabase Free Postgres (pgvector,
+pg_cron, pg_net, Vault). There is no server to manage. The full runbook, from
+environment variables and migrations to cron setup and cutover, is
+[`docs/deployment.md`](docs/deployment.md); every variable is listed in
+[`.env.vercel.example`](.env.vercel.example).
 
-Deployment credentials, preflight gates, privilege verification, rollback, and
-the deferred commit/push handoff are tracked in
-[`docs/deployment-preflight.md`](docs/deployment-preflight.md).
+How the long-running work fits into functions:
 
-Production runs the whole stack on one server (e.g. a Tencent Cloud CVM) with Docker Compose. `docker-compose.prod.yml` defines Postgres, App/KG and Agent-runtime migration jobs, the web app, the self-hosted Agent runtime, three background workers, and Caddy.
+- **Background jobs** run in slices. Enqueueing a job kicks
+  `POST /api/internal/jobs/run` (bearer `PRIMORIA_INTERNAL_SECRET`), which
+  answers 202 and keeps working in `after()` with a time budget (soft 240 s,
+  hard 270 s). Lesson generation saves checkpoints and yields at the budget; the
+  next slice resumes only the missing batches. Leases last 2 minutes with a 30 s
+  heartbeat.
+- **Safety net**: Supabase Cron checks every minute whether any queue needs work
+  and, only then, calls `/api/internal/jobs/sweep` through pg_net with the
+  secret from Vault (`scripts/setup-supabase-cron.mjs`). Vercel Cron calls the
+  same route once a day. The sweep recovers expired leases, expires exhausted
+  jobs, requeues stuck tutor runs, and prunes old data.
+- **Uploads** go up in parts below Vercel's 4.5 MB request limit
+  (`PUT /api/uploads/{id}/parts/{n}`) and are assembled by the consuming route
+  (materials, chat attachments). Chat attachments are stored once and referenced
+  by URL in tutor messages.
 
-Production database privileges are split: one-shot schema jobs use
-`primoria_migrator`; Web, Agent, and Workers use the non-owner
-`primoria_runtime` role with table DML only. The grant job runs after both
-migration owners and also upgrades existing volumes. Set distinct
-`POSTGRES_MIGRATOR_PASSWORD` and `POSTGRES_RUNTIME_PASSWORD` values. Long-lived
-app containers run as a non-root user with a read-only root filesystem, all
-Linux capabilities dropped, and only service-specific environment variables.
+Database privileges are split: migrations run as `primoria_migrator` (through
+`.env.supabase`, see `scripts/with-database-env.mjs`); the app uses the
+non-owner `primoria_runtime` role with table DML only, through the transaction
+pooler (port 6543).
 
-Port boundaries: only Caddy (80/443) is reachable from outside. The web app (3000), the token- and owner-authenticated Agent (2024, still never publish it), the workers, and Postgres stay on the internal compose network; Postgres additionally binds `127.0.0.1:5432` for server-side administration.
+### Monitoring
 
-### First Deploy
+`GET /api/health` and `/api/health/ready` report database/KG state and job-queue
+backlog. A healthy snapshot is cached in-process for 30 seconds, an unhealthy
+one for 5 seconds. A job waiting longer than
+`PRIMORIA_HEALTH_QUEUE_STALL_SECONDS` (default 600) makes the probe return 503.
+Point an uptime probe at `https://<domain>/api/health` and alert when the body
+stops containing `"status":"ok"`. Job logs are structured JSON lines
+(`scope: "jobs"`) in the Vercel function logs.
 
-Server prerequisites: Docker Engine with the Compose plugin, and at least 4 GB RAM — the Next.js image build needs it (on a 2 GB machine, add swap first).
-
-```bash
-git clone <repo-url> /srv/primoria && cd /srv/primoria
-cp .env.production.example .env   # fill in every replace-* value
-docker compose -f docker-compose.prod.yml up -d --build
-
-# First deploy only: seed every knowledge graph, cross-graph edge, and embedding.
-docker compose -f docker-compose.prod.yml run --rm migrate \
-  pnpm --filter @primoria/web db:initialize:kg
-```
-
-`db:initialize:kg` includes all 31 current source graphs, all source-approved
-since 2026-10-25. The command itself does not enforce review status.
-
-Startup order is enforced by the compose file: postgres (healthcheck) →
-`migrate` (App/KG) → `agent-migrate` (`agent_runtime` tables plus LangGraph
-checkpoint schema) → healthy Agent → Web. Schema setup belongs to the one-shot
-migration service; the long-running Agent only opens the persisted checkpointer.
-KG data and embedding imports remain separate
-because an external model outage must not block a normal application release.
-
-HTTPS: leave `PRIMORIA_DOMAIN` empty to serve plain HTTP on `:80` while testing against a bare IP. Once a DNS A record points your domain at the server, set `PRIMORIA_DOMAIN` (and matching `APP_BASE_URL`/`NEXT_PUBLIC_APP_URL`), open ports 80+443 in the security group, and rerun `up -d --build` — Caddy provisions and renews certificates automatically.
-
-Provider note for mainland-China servers: direct DeepSeek/MiniMax endpoints work there (it is campus/office DNS that blocks them), while OpenRouter is unreliable from the mainland. `.env.production.example` defaults to direct endpoints — the opposite of a campus-network dev setup.
-
-### Updating
+These commands use the database the app uses (`.env.supabase` when present,
+otherwise `apps/web/.env.local`), like `pnpm dev`.
 
 ```bash
-cd /srv/primoria
-git pull
-docker compose -f docker-compose.prod.yml up -d --build
-```
+# Requeue failed jobs: lesson generation, learning progress and extractor
+# (every one of these queues, one queue, or one job). A lesson job starts over
+# as the learner's retry does. Failed lecture analyses are retried from the
+# folder page.
+pnpm jobs:requeue-failed [lesson-generation|learning-progress|extractor] [jobId]
 
-This rebuilds the images, reruns migrations, and restarts only the services whose image or config changed. `NEXT_PUBLIC_*` values are baked into the web bundle at build time, so changing them also requires this rebuild.
-
-### Day-2 Operations
-
-```bash
-# Status / logs / restart one service
-docker compose -f docker-compose.prod.yml ps
-docker compose -f docker-compose.prod.yml logs -f --tail=200 web agent
-docker compose -f docker-compose.prod.yml restart worker-extractor
-
-# Requeue failed background jobs (all queues, one queue, or one job)
-docker compose -f docker-compose.prod.yml run --rm migrate \
-  pnpm --filter @primoria/web jobs:requeue-failed
-
-# Inspect and operate durable Agent runs
+# Inspect and operate durable tutor runs
 pnpm agent:runs:status
 pnpm agent:runs:inspect <runId>
 pnpm agent:runs:cancel <runId>
@@ -577,35 +541,22 @@ pnpm agent:runs:recover
 pnpm agent:runs:prune [retentionDays]
 ```
 
-### Monitoring and Alerts
-
-`GET /api/health` and `/api/health/ready` report database/KG state, job-queue backlog, and worker heartbeat ages. A healthy DB and queue snapshot is cached in-process for 30 seconds. Unhealthy snapshots are cached for 5 seconds. A job waiting longer than `PRIMORIA_HEALTH_QUEUE_STALL_SECONDS` (default 600) or a worker heartbeat older than `PRIMORIA_HEALTH_WORKER_STALE_SECONDS` (default 30) makes the probe return 503. Each worker process writes one batched DB heartbeat about every 10 seconds and refreshes its readiness file after a successful write. Docker considers the file stale after 30 seconds.
-
-The internal Agent service exposes `/health/live` and `/health/ready`. Agent readiness caches a successful DB probe for 60 seconds and an unsuccessful probe for 5 seconds. Docker Compose gates Web startup on Agent readiness. Port 2024 must remain private to the Compose network.
-
-Idle claim loops double their delay with jitter and reset after any successful claim. `WORKER_IDLE_POLL_MS` and `WORKER_IDLE_POLL_MAX_MS` default to 2500 and 30000. `AGENT_RUN_POLL_MS` and `AGENT_RUN_POLL_MAX_MS` default to 250 and 30000. Settings take positive integer milliseconds and the maximum is raised to the base if necessary. A Web job arriving during a capped sleep can wait up to the configured maximum for the next idle slot. Local HTTP enqueues wake the Agent immediately. Exhausted-lease sweeps run at startup and then every 60 seconds independently of claims.
-
-The App and Agent run-store postgres.js pools recycle connections on a randomized 2–4 hour lifetime by default. Explicit `max_lifetime` URL or `PGMAX_LIFETIME` settings take precedence.
-
-Point an uptime probe (Tencent Cloud 云监控 site monitoring, or any external uptime service) at `https://<domain>/api/health` every minute and alert when the response body stops containing `"status":"ok"` — that single check catches DB outages, missing schema, and dead workers.
-
 ### Backups
 
-`scripts/pg-backup.sh` creates a PostgreSQL custom-format dump in `/var/backups/primoria` (override with `PRIMORIA_BACKUP_DIR`) and prunes dumps older than 14 days. Schedule it daily:
-
-```bash
-sudo install -d -o "$USER" -g "$(id -gn)" -m 700 /var/backups/primoria
-crontab -e
-# 30 4 * * * /srv/primoria/scripts/pg-backup.sh >> /var/log/primoria-backup.log 2>&1
-```
-
-Backups are written through a temporary file and atomically renamed only after
-`pg_dump` succeeds, then checksummed and uploaded with server-side encryption to
-the configured private Tencent COS bucket. A backup is successful only after
-the remote checksum round-trip succeeds. Files are owner-readable only. Run
-`scripts/pg-restore-drill.sh` weekly to restore the latest remote dump into an
-isolated disposable database and verify critical tables. Initial objectives are
-RPO 24 hours and RTO 4 hours; PITR requires a later WAL-archival design.
+Supabase Free keeps no downloadable backups. `scripts/pg-backup.sh` dumps the
+`public` and `agent_runtime` schemas and Drizzle's migration ledger
+(`drizzle`; custom format, `pg_dump` 17 in Docker)
+over the Session pooler (`DATABASE_MIGRATION_URL` from `.env.supabase`, or
+`BACKUP_DATABASE_URL`) with TLS verified against Supabase's root CA
+(`docker/certs/supabase-prod-ca-2021.crt`, or `DATABASE_SSL_CA_FILE`),
+checksums the dump, and uploads it with server-side encryption to an
+S3-compatible bucket (`COS_*` variables); `PRIMORIA_BACKUP_LOCAL_ONLY=1` keeps
+it on the machine instead (`PRIMORIA_BACKUP_DIR`). Run it before risky
+migrations or on a schedule. `scripts/pg-restore-drill.sh` restores the latest
+remote dump (or `PRIMORIA_RESTORE_DUMP=<file>`) into a disposable `pgvector`
+17 container (reachable on localhost only), checks both migration ledgers, runs
+the current migrations over it twice (an older backup is brought forward; the
+second run proves bootstrap stays idempotent), and checks the critical tables.
 
 ## CI
 
@@ -613,8 +564,8 @@ RPO 24 hours and RTO 4 hours; PITR requires a later WAL-archival design.
 
 - `fast-checks`: Web typecheck/lint/unit, KG source validation, Drizzle migration drift, and Agent syntax/type/unit/offline graph integration.
 - `bundle-budget`: production build plus raw/gzip first-load JS budgets from `apps/web/bundle-budgets.json`.
-- `database-integration`: `pgvector/pg16`, two consecutive `db:bootstrap` runs, all seven Web DB tests, and Agent run-store/HTTP tests.
-- `browser-integration`: an isolated `pgvector/pg16` database, deterministic login-to-course-completion smoke, and Widget renderer E2E.
+- `database-integration`: `pgvector/pg16`, two consecutive `db:bootstrap` runs, the Web DB tests, and the Agent run-store and in-process runtime tests.
+- `browser-integration`: an isolated `pgvector/pg16` database and a production build running the learner journeys (course completion, onboarding to a generated lesson, tutor with attachments and course intake, course sharing), the Widget renderer E2E, and the visualization replay. Jobs run through the app's executor route, exactly as on Vercel.
 
 ## Architecture
 
@@ -622,9 +573,9 @@ RPO 24 hours and RTO 4 hours; PITR requires a later WAL-archival design.
 
 There is one active main tutor runtime path:
 
-Browser CopilotKit UI -> `apps/web/src/app/api/copilotkit/route.ts` -> `PrimoriaHttpAgent` -> internal AG-UI `POST /agent` -> `apps/agent/src/graph.mjs`.
+Browser CopilotKit UI -> `apps/web/src/app/api/copilotkit/route.ts` -> `PrimoriaTutorAgent` (in-process) -> `@primoria/agent/runtime/inline` -> `apps/agent/src/graph.mjs`, with AG-UI events streamed from `agent_runtime.events`.
 
-The route normalizes Copilot attachments, injects hidden course-detail context when the learner is inside a course, and adds learner profile/fact context for tutor dialogue.
+The route resolves chat attachments (documents become text; images become AG-UI image parts, or a short note when the model has no vision), injects hidden course-detail context when the learner is inside a course, and adds learner profile/fact context for tutor dialogue.
 
 The legacy `POST /api/tutor/chat` stack is no longer an active runtime path. Do not add new main-tutor behavior there.
 
@@ -757,11 +708,13 @@ available as a right-side AI rail: collapsed by default, expandable in place,
 and scoped to the current course, lesson, visible blocks, selected block, and
 selected text.
 
-Lesson materialization is recoverable and worker-driven:
+Lesson materialization is recoverable and job-driven (handlers in
+`apps/web/src/lib/jobs/handlers.ts`, run by the executor route):
 
-- `worker:lesson-generation` writes planned lesson content.
-- `worker:learning-progress` updates concept mastery and produces next-step recommendations after lesson completion.
-- `worker:extractor` prioritizes onboarding/Settings fact-intake jobs, then distills durable learner facts from learning events.
+- `lessonGeneration` writes planned lesson content in resumable slices.
+- `learningProgress` updates concept mastery and produces next-step recommendations after lesson completion (one running job per learner).
+- `profileFactIntake` and `extractor` turn onboarding/Settings introductions and learning events into durable learner facts; intake is claimed first.
+- `lectureKg` builds a lecture's knowledge graph (one running job per folder).
 
 Cold start is also persistent. Onboarding captures a learning goal, required
 education stage and curriculum, a skippable free-text introduction, and Tutor
@@ -863,10 +816,10 @@ Create the account in the app before running the import command.
 ## Key Constraints
 
 - `apps/agent` is plain ESM (`.mjs`). Do not import from `apps/web`.
-- Course/user state mutations and DB writes belong in `apps/web` server-side code, scripts, or workers. Client components must never access the DB directly. Agent-side DB access should stay bounded to explicit read-only tool needs unless a new architecture decision says otherwise.
+- Course/user state mutations and DB writes belong in `apps/web` server-side code, scripts, or job handlers. Client components must never access the DB directly. Agent-side DB access should stay bounded to explicit read-only tool needs unless a new architecture decision says otherwise.
 - Main tutor course creation goes through `request_course_intake` and the Web background gate, then the KG/course flow. The legacy `position_learning_goal` entry cannot bypass the gate.
 - Widgets must be iframe fragments and must only use allowlisted external dependencies.
-- Long-running course generation, progress updates, and learner-fact extraction run through workers and require `DATABASE_URL`.
+- Long-running course generation, progress updates, and learner-fact extraction run as background jobs in the executor route (`/api/internal/jobs/run`), within a function time budget: new long work must yield or checkpoint before it, never assume a process that lives longer than one request.
 - Shared artifact contracts live in `packages/contracts`, not in app-local type files.
 - Interactive component config schemas and calculations live in
   `apps/web/src/lib/interactive`; the Agent sees only the compact catalog prior

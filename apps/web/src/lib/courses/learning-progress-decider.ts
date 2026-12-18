@@ -43,6 +43,11 @@ export type DecideNextStepInput = {
   /** The course's resolved graph (library, gen_*, or owner-private mat_*).
    * Omitted → the static library graph for graphId. */
   graph?: TopicGraph;
+  /** Whether a lesson can still be generated from the graph (see
+   * courseGraphTeachable). False: no remediation is proposed (accepting it
+   * could only be refused); the outline's next lesson or the course's end
+   * is. Omitted → true. */
+  canRemediate?: boolean;
 };
 
 function midpointSortKey(current: number, next: number | null): number {
@@ -59,12 +64,16 @@ export function decideNextStep(input: DecideNextStepInput): LearningDecision {
 
   // 1) Same-graph remediation if any current-topic concept is weak. Prefer the
   // root cause: if a prereq topic also has a weak concept, remediate that first.
-  const weakHere = input.currentConceptIds
+  // A concept that left the graph (a folder rebuild dropped its lecture) has
+  // nothing to teach a remediation lesson from, so it is not proposed.
+  const weakHere = input.canRemediate === false ? [] : input.currentConceptIds
     .filter(isWeak)
-    .map((conceptId) => {
+    .flatMap((conceptId) => {
       const ownerTopic = topicByConcept(graph, conceptId);
       const concept = ownerTopic?.conceptIds.find((candidate) => candidate.conceptId === conceptId);
-      return { conceptId, name: concept ? resolveKgDisplayName(concept, input.language) : conceptId, topicId: ownerTopic?.topicId ?? currentTopicId };
+      return ownerTopic && concept
+        ? [{ conceptId, name: resolveKgDisplayName(concept, input.language), topicId: ownerTopic.topicId }]
+        : [];
     });
   if (weakHere.length > 0) {
     const rootCause = findPrereqRootCause(graph, weakHere[0].topicId, masteryByConcept, input.language);

@@ -47,7 +47,51 @@ page/API evidence and explicit implementation-versus-verification boundaries.
 - Course library search, status filters, sorting, pagination, generation status,
   course deletion, and share management.
 - Recoverable idempotent course quiz submissions (stable retry id across
-  response loss/reload), learning events, concept mastery, and exact
+  response loss/reload). A lesson takes quiz answers once it is fully
+  generated (a preview's quiz set is not final); submissions to one lesson are
+  serialized, and completion is judged from the lesson as stored then. The
+  reader's Check button follows the quiz: disabled while the lesson generates
+  or an answer saves, Continue once answered; a quiz rewritten under the same
+  id starts over.
+  When the open lesson's job stops without publishing (failed, or removed
+  with its lesson) the reader reads the course again until the two agree; a
+  failed lesson goes back to planned without its preview blocks. A course
+  that is gone (404) ends the polling, the remediation dialog included, and
+  the reader says so.
+  The browser sends a digest of the quiz it showed (`quiz-definition.ts`,
+  canonical JSON) and keys its retry id on it; answers to a quiz rewritten
+  since are refused (409 `quiz_changed`) unless that submission was already
+  recorded, which replays its result even if the block was since removed or
+  made another kind. Each attempt stores the digest of the quiz it answered
+  (`quiz_attempts.quiz_digest`, migration 0066): a lesson completes once every
+  quiz has an attempt against its current definition (older attempts without
+  one count as before).
+- Lesson generation checkpoints are stored with the lesson's grounding key
+  (concepts + source chunk refs on material graphs, a fixed value otherwise;
+  `grounding` column): a later slice reuses only checkpoints with the same
+  key, so a rebuild that changes it invalidates the plan and batches. The
+  rebuild clears the preview of a generating lesson whose key changed, and
+  both preview and final publication are refused (the job yields) when the
+  key changed since the context was read. A refused preview starts no further
+  batch, and the yield wins over a writer or image failure in the same slice
+  (only a lost lease comes first, from any batch). Every image of a batch
+  settles before a stop propagates. A material lesson's pictures are cached
+  per owner and per grounding key, so a picture drawn from a deleted lecture
+  is not reused.
+- A hand-picked material-set course: the graph's model call runs outside any
+  transaction; the graph, the course and its first job are then saved in one
+  that holds the files (`settleMaterialSetCourse`), so a file deleted during
+  the model call leaves nothing behind (409 `materials_changed`). A course of
+  the set restored from the archive meanwhile is reused (second transaction);
+  an existing course found there is held (FOR KEY SHARE) against deletion
+  before its lessons are read. A picture the course editor draws for a block
+  of a material course is cached under the containing lesson's grounding key
+  (`blockImageScope`, as the lesson worker scopes it); a lesson its graph no
+  longer teaches gets a scope of its own.
+- Every job queue (lesson generation, lecture KG, learning progress,
+  extractor, profile intake) and the tutor run store check a lease against the
+  database clock after taking the job's row lock.
+  Learning events, concept mastery, and exact
   persisted-next-lesson diagnosis/recommendations. Recommendation acceptance is
   atomic with lesson materialization; course completion events/rewards are
   deferred until a clean mastery decision.
@@ -143,16 +187,19 @@ snapshots, learner profile/facts, mastery, the progression ledger and
 achievements, media, and durable jobs. Goal-scoped onboarding anchors persist
 multiple target concept ids and scope. Courses use `scope_key` for exact
 owner+scope reuse, allowing canonical and goal-specific courses from the same
-KG to coexist. Three Web
-workers consume Postgres queues:
+KG to coexist. Durable Postgres job queues are consumed by the app's job
+executor (`apps/web/src/lib/jobs/`, route `/api/internal/jobs/run`, kicked on
+every enqueue and swept by cron):
 
-- `worker:lesson-generation`;
-- `worker:learning-progress`;
-- `worker:extractor`, which prioritizes `profile_fact_intake_jobs` from
-  onboarding/Settings, also processes per-lecture `material_kg_jobs`, and consumes
-  lesson `extractor_jobs`.
+- `lessonGeneration` (resumable slices with checkpoints);
+- `learningProgress` (one running job per learner);
+- `profileFactIntake` from onboarding/Settings, claimed before `extractor`;
+- `lectureKg` for per-lecture `material_kg_jobs` (one running job per folder);
+- `extractor` for lesson `extractor_jobs`;
+- `agentRun` for tutor runs requeued before output.
 
-Extractor startup reconciliation only queues completion events whose course and
+The periodic Extractor reconciliation (a sweep step, at most once per interval)
+only queues completion events whose course and
 lesson still exist and belong to the event owner; stale events are retained and
 filtered before the batch limit so they cannot block valid work.
 
@@ -162,8 +209,8 @@ bounded owner-scoped course-card read. Web remains the owner of product writes.
 The active lesson image store uses a private `lesson-media` bucket when
 `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are configured; without Storage config,
 the media code supports PostgreSQL byte storage for local/isolated environments.
-`/api/health` and `/api/health/ready` check DB/KG/embeddings, queues, worker
-heartbeats, and Agent readiness; `/api/health/live` is the separate liveness probe.
+`/api/health` and `/api/health/ready` check DB/KG/embeddings and job-queue
+backlog; `/api/health/live` is the separate liveness probe.
 
 The optional `packages/memory`/Mem0 call sites belong to the retained standalone
 `/api/courses/[id]/chat` API, not the active CopilotKit course rail. Teaching-form
@@ -185,7 +232,6 @@ AI_MODEL_CONTENT=your-quality-model
 AI_MODEL_TUTOR=your-tutor-model
 DATABASE_URL=postgresql://primoria_app:primoria_dev@127.0.0.1:5432/primoria
 DATABASE_SSL=disable
-PRIMORIA_AGENT_URL=http://localhost:2024
 ```
 
 `AI_MODEL_CONTENT` is optional and applies to source comparison and causal

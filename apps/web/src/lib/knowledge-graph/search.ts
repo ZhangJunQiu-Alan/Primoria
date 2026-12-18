@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 
-import { getNodePostgresSsl } from "../db/ssl";
+import { isSupabaseSessionPooler } from "../db/client";
+import { getNodePostgresConnectionOptions } from "../db/ssl";
 import {
   createKnowledgeGraphEmbedding,
   getKnowledgeGraphEmbeddingModelVersion,
@@ -54,15 +55,24 @@ const globalForKnowledgeGraph = globalThis as typeof globalThis & {
   primoriaKnowledgeGraphPool?: Pool;
 };
 
+// Each serverless instance holds its own pools; keep this one small and let idle
+// connections go quickly so suspended instances do not pin pooler slots.
+function getKnowledgeGraphPoolMax(databaseUrl: string) {
+  const configured = Number(process.env.KG_DATABASE_POOL_MAX ?? "");
+  if (Number.isInteger(configured) && configured > 0) return Math.min(configured, 10);
+  // The Session pooler gives every connection its own client slot.
+  return isSupabaseSessionPooler(databaseUrl) ? 1 : 2;
+}
+
 export function getKnowledgeGraphPool() {
   if (!process.env.DATABASE_URL) throw new Error("Missing DATABASE_URL");
 
   if (!globalForKnowledgeGraph.primoriaKnowledgeGraphPool) {
     const pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      max: 4,
-      idleTimeoutMillis: 60_000,
-      ssl: getNodePostgresSsl(),
+      ...getNodePostgresConnectionOptions(process.env.DATABASE_URL),
+      max: getKnowledgeGraphPoolMax(process.env.DATABASE_URL),
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 10_000,
     });
     pool.on("error", (error) => console.error("[knowledge-graph] idle database connection failed", error.message));
     globalForKnowledgeGraph.primoriaKnowledgeGraphPool = pool;

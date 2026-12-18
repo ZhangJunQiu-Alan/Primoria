@@ -12,7 +12,7 @@ import {
 } from "../db/schema";
 import { applyMasteryProgression } from "../gamification/store";
 import { resolveKgDisplayName } from "../knowledge-graph/display-name";
-import { listConceptMasteryByOwner, masteryTableFor, upsertConceptMasteryByOwner } from "../mastery/owner-store";
+import { listConceptMasteryByOwner, lockOwnerMastery, masteryTableFor, upsertConceptMasteryByOwner } from "../mastery/owner-store";
 import { computeRollingMasteryUpdates, type RollingEvidence } from "../mastery/rules";
 import type { MasteryStatus } from "../mastery/store";
 import { getUserPreferences } from "../settings/user-settings";
@@ -410,6 +410,8 @@ export async function submitFolderQuiz(input: {
       );
       for (const row of windowRows) evidence.get(row.conceptId)?.recent.push(row.isCorrect);
 
+      // Lesson progress jobs write the same mastery rows.
+      await lockOwnerMastery(tx, ownerId);
       const table = masteryTableFor(session.graphId);
       const currentRows = await tx
         .select({ conceptId: table.conceptId, status: table.status })

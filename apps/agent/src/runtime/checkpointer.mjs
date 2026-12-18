@@ -1,5 +1,6 @@
 import pg from "pg";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
+import { nodePostgresConnectionOptions } from "@primoria/contracts/database-ssl";
 
 /**
  * Supabase's session pooler (port 5432 on *.pooler.supabase.com) caps client
@@ -27,7 +28,12 @@ export function getAgentDatabasePoolMax(databaseUrl = process.env.DATABASE_URL ?
 
 /** @param {string} databaseUrl */
 export function createAgentCheckpointer(databaseUrl) {
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: getAgentDatabasePoolMax(databaseUrl), connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000 });
+  const pool = new pg.Pool({
+    ...nodePostgresConnectionOptions(databaseUrl),
+    max: getAgentDatabasePoolMax(databaseUrl),
+    connectionTimeoutMillis: 5000,
+    idleTimeoutMillis: 10000,
+  });
   pool.on("error", (error) => console.error("[agent-runtime] idle database connection failed", { message: error.message }));
   return new PostgresSaver(pool, undefined, { schema: "agent_runtime" });
 }

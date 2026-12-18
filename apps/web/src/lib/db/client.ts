@@ -46,6 +46,12 @@ function getDatabaseConnectTimeout() {
   return 5;
 }
 
+function getDatabaseIdleTimeout() {
+  const configured = Number(process.env.DATABASE_IDLE_TIMEOUT_SECONDS ?? "");
+  if (Number.isFinite(configured) && configured > 0) return Math.min(Math.floor(configured), 600);
+  return 20;
+}
+
 export function getDb() {
   const url = getDatabaseUrl();
   const existing = globalAny[globalKey];
@@ -55,6 +61,9 @@ export function getDb() {
   const client = postgres(url, {
     max: getDatabasePoolMax(url),
     connect_timeout: getDatabaseConnectTimeout(),
+    // Serverless instances suspend between requests; release idle sockets so a
+    // parked instance does not hold pooler client slots.
+    idle_timeout: getDatabaseIdleTimeout(),
     prepare: false,
     ...(!process.env.PGMAX_LIFETIME && !/[?&]max_lifetime=/.test(url)
       ? { max_lifetime: 7_200 + Math.floor(Math.random() * 7_200) }

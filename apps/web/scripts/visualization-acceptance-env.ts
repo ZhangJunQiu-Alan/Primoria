@@ -101,29 +101,25 @@ async function waitFor(url: string, child: ChildProcess, name: string, timeoutMs
 }
 
 /**
- * Starts the real Agent and Web against the isolated database with the
- * developer's configured model credentials (apps/agent/.env, apps/web/.env.local).
- * Explicit environment wins over those files in both runtimes.
+ * Starts the real Web app (the tutor runs inside it, jobs in its executor
+ * route) against the isolated database with the developer's configured model
+ * credentials (apps/web/.env.local). Explicit environment wins over that file.
  */
-export async function startIsolatedApp(input: { databaseUrl: string; webPort: number; agentPort: number }) {
+export async function startIsolatedApp(input: { databaseUrl: string; webPort: number }) {
   const root = resolve(process.cwd(), "../..");
-  const secret = randomUUID();
   const detached = process.platform !== "win32";
-  const agent = spawn("pnpm", ["--filter", "@primoria/agent", "start"], {
-    cwd: root, detached, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, DATABASE_URL: input.databaseUrl, PORT: String(input.agentPort), HOST: "127.0.0.1", PRIMORIA_AGENT_INTERNAL_SECRET: secret },
-  });
+  const { migrateAgentRuntime } = await import("../../agent/src/runtime/migrate.mjs");
+  await migrateAgentRuntime(input.databaseUrl);
   const web = spawn("pnpm", ["--filter", "@primoria/web", process.env.REGRESSION_WEB_MODE === "production" ? "start" : "dev"], {
     cwd: root, detached, stdio: ["ignore", "inherit", "inherit"],
     env: {
       ...process.env, DATABASE_URL: input.databaseUrl, PORT: String(input.webPort),
-      PRIMORIA_AGENT_URL: `http://127.0.0.1:${input.agentPort}`, PRIMORIA_AGENT_INTERNAL_SECRET: secret,
+      PRIMORIA_INTERNAL_SECRET: process.env.PRIMORIA_INTERNAL_SECRET || `acceptance-${randomUUID()}`,
       PRIMORIA_EXPOSE_MODEL_CALLS: "1",
     },
   });
-  const stop = () => { killGroup(web); killGroup(agent); };
+  const stop = () => { killGroup(web); };
   try {
-    await waitFor(`http://127.0.0.1:${input.agentPort}/health/ready`, agent, "Agent", 90_000);
     await waitFor(`http://localhost:${input.webPort}/auth/sign-in`, web, "Web", 180_000);
   } catch (error) {
     stop();

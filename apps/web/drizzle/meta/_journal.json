@@ -442,6 +442,34 @@
       "when": 1793248223998,
       "tag": "0062_course_intakes",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797376174671,
+      "tag": "0063_lesson_job_slices",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797390136606,
+      "tag": "0064_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797518131750,
+      "tag": "0065_lesson_checkpoint_grounding",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797524854847,
+      "tag": "0066_quiz_attempt_digest",
+      "breakpoints": true
     }
   ]
 }

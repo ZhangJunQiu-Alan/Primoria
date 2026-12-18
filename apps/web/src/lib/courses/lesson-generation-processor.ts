@@ -14,9 +14,10 @@ import {
 import { validateLessonBlocks } from "../ai/course-generation/lesson-validator";
 import { finalizeImageBlocks, findReusableImage, isPendingImageBlock, type FinalizeImageOptions, type ImageGenerate } from "../ai/media/image-builder";
 import { isMaterialGraphId } from "../materials/types";
+import { BudgetExhaustedError, currentBudget, deriveBudget, isBudgetStop, runWithBudget } from "../runtime/budget";
 import type { MediaAssetStore } from "../ai/media/media-assets";
 import { IR_VERSION } from "../ai/course-generation/lesson-plan-ir";
-import { CURRENT_CHECKPOINT_VERSIONS, isCheckpointCompatible } from "../ai/course-generation/versions";
+import { CURRENT_CHECKPOINT_VERSIONS, isCheckpointCompatible, isCheckpointReusable, type CheckpointVersions } from "../ai/course-generation/versions";
 import {
   CoverageError,
   GenerationError,
@@ -37,6 +38,25 @@ import {
   type LessonGenerationClaim,
 } from "./lesson-generation-jobs";
 import { loadLessonGenerationContext, type LessonGenerationContext } from "./lesson-generation-context";
+import { STATIC_GROUNDING } from "./lesson-grounding";
+
+/** The lesson's grounding changed under the job (a folder rebuild moved its
+ * concepts or their sources) after its context was read: the job yields, and
+ * the next slice reads the context again and writes from it. A budget stop to
+ * the executor, so it costs no attempt. */
+export class LessonGroundingChangedError extends BudgetExhaustedError {
+  constructor() {
+    super("The lesson's sources changed while it was being written");
+  }
+}
+
+function groundingOf(ctx: LessonGenerationContext) {
+  return ctx.groundingKey ?? STATIC_GROUNDING;
+}
+
+function checkpointVersions(ctx: LessonGenerationContext): CheckpointVersions {
+  return { ...CURRENT_CHECKPOINT_VERSIONS, grounding: groundingOf(ctx) };
+}
 
 // Worker stage execution (engineering doc §9). Stages run explicitly so each
 // Planner / Block-Batch result is checkpointed and a resumed worker regenerates
@@ -55,7 +75,7 @@ export type LessonJobStore = {
   loadCheckpoints: typeof loadLessonGenerationCheckpoints;
   upsertCheckpoint: (
     fence: Fence,
-    checkpoint: { checkpointKey: string; kind: "plan" | "batch"; payload: unknown; versions: typeof CURRENT_CHECKPOINT_VERSIONS },
+    checkpoint: { checkpointKey: string; kind: "plan" | "batch"; payload: unknown; versions: CheckpointVersions },
   ) => Promise<boolean>;
   deleteBatchCheckpoints: typeof deleteLessonGenerationBatchCheckpoints;
   deletePlanAndDependents: typeof deleteLessonGenerationPlanAndDependents;
@@ -141,15 +161,45 @@ async function recordMethodArms(
   }
 }
 
-async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+/** A writer batch is not started with less execution budget than this left. */
+const MIN_BATCH_BUDGET_MS = 45_000;
+
+/** Bounded-concurrency map. Stops starting new items after the first failure
+ * or once `canStart` says no, and always waits for in-flight items to settle
+ * before returning — no work may outlive the invocation that owns the lease.
+ * `onFailure` runs once, at the first failure, so the caller can stop the
+ * items still in flight. Rethrows the first failure; reports whether any item
+ * was left unstarted. */
+async function mapLimit<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+  canStart: () => boolean = () => true,
+  onFailure: (error: unknown) => void = () => undefined,
+): Promise<{ skipped: number }> {
   let cursor = 0;
+  const failures: unknown[] = [];
   async function worker() {
-    while (cursor < items.length) {
+    while (cursor < items.length && failures.length === 0 && canStart()) {
       const index = cursor++;
-      await fn(items[index]);
+      try {
+        await fn(items[index]);
+      } catch (error) {
+        const first = failures.length === 0;
+        failures.push(error);
+        if (first) onFailure(error);
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  // The first failure, unless a later one saw the lease lost: nothing more may
+  // be written then, whatever else failed.
+  if (failures.length > 0) throw failures.find((error) => error instanceof LeaseLostError) ?? failures[0];
+  return { skipped: items.length - cursor };
+}
+
+function canStartBatch() {
+  return currentBudget()?.canStart(MIN_BATCH_BUDGET_MS) ?? true;
 }
 
 export async function processLessonGenerationJob(
@@ -176,9 +226,13 @@ export async function processLessonGenerationJob(
   // Safe because generated images carry no user context (no text, and the brief
   // is never exposed through the asset URL). Material (mat_*) lessons are the
   // exception: their briefs may echo the learner's uploaded text, so they use
-  // the owner-private channel (owner-namespaced cache, authenticated serving).
+  // the owner-private channel (owner-namespaced cache, authenticated serving),
+  // keyed by the lesson's grounding too: a picture drawn from a lecture since
+  // deleted is not reused.
+  const materialLesson = isMaterialGraphId(ctx.course.graphId);
   const imaging: FinalizeImageOptions = {
-    ownerId: isMaterialGraphId(ctx.course.graphId) ? ownerId : null,
+    ownerId: materialLesson ? ownerId : null,
+    cacheScope: materialLesson ? groundingOf(ctx) : null,
     model: IMAGE_MODEL,
     language: ctx.course.language ?? null,
     generate: options.imageGenerate,
@@ -219,7 +273,13 @@ export async function processLessonGenerationJob(
 
   // ── Saving (atomic publish) ─────────────────────────────────────────────────
   assertFenced(await store.updateStage(fence, { stage: "saving", progressCompleted: batches.length + 1 }));
-  const published = await store.publish(fence, { title: plan.title, blocks, estimatedMinutes: plan.estimatedMinutes });
+  const published = await store.publish(fence, {
+    title: plan.title,
+    blocks,
+    estimatedMinutes: plan.estimatedMinutes,
+    groundingKey: groundingOf(ctx),
+  });
+  if (!published.ok && published.reason === "grounding_changed") throw new LessonGroundingChangedError();
   assertFenced(published.ok);
 
   return { ownerId, courseId, lessonId, graphId: ctx.course.graphId ?? null, topic: ctx.course.topic };
@@ -233,7 +293,14 @@ async function loadOrCreatePlan(
   plannerInvoke?: LessonPlannerInvoke,
 ): Promise<CompiledLessonPlan> {
   const checkpoints = await store.loadCheckpoints(fence.jobId);
-  const planCp = checkpoints.find((cp) => cp.kind === "plan" && isCheckpointCompatible(cp.versions));
+  const storedPlan = checkpoints.find((cp) => cp.kind === "plan");
+  if (storedPlan && storedPlan.versions.grounding !== groundingOf(ctx)) {
+    // Written from other sources (or before grounding was recorded): the
+    // plan, the batches written from it and the preview they published go.
+    assertFenced(await store.deletePlanAndDependents(fence));
+    await store.publishPartial(fence, { blocks: [] }).catch(() => undefined);
+  }
+  const planCp = storedPlan && isCheckpointReusable(storedPlan.versions, groundingOf(ctx)) ? storedPlan : undefined;
   if (planCp) {
     try {
       const payload = planCp.payload as PlanCheckpointPayload;
@@ -260,10 +327,12 @@ async function loadOrCreatePlan(
       compiled = compileLessonPlanIr(rawIr, ctx.kg, { contextHint: ctx.course.topic, methodArms: methodArmOptions(ctx) });
     }
     const payload: PlanCheckpointPayload = { rawIr, compiledPlan: compiled };
-    assertFenced(await store.upsertCheckpoint(fence, { checkpointKey: PLAN_KEY, kind: "plan", payload, versions: CURRENT_CHECKPOINT_VERSIONS }));
+    assertFenced(await store.upsertCheckpoint(fence, { checkpointKey: PLAN_KEY, kind: "plan", payload, versions: checkpointVersions(ctx) }));
     return compiled;
   } catch (error) {
     if (error instanceof LeaseLostError) throw error;
+    // Out of time: nothing was checkpointed; the next slice plans again.
+    if (isBudgetStop(error)) throw error;
     // Clear any stale plan/batch checkpoints so the next attempt re-plans clean.
     await store.deletePlanAndDependents(fence).catch(() => undefined);
     throw error instanceof GenerationError ? error : new PlannerError(error instanceof Error ? error.message : String(error));
@@ -283,7 +352,7 @@ async function writeMissingBatches(
   const checkpoints = await store.loadCheckpoints(fence.jobId);
   const compatibleBatch = new Map<string, CompiledBatchBlock[]>();
   for (const cp of checkpoints) {
-    if (cp.kind === "batch" && isCheckpointCompatible(cp.versions)) {
+    if (cp.kind === "batch" && isCheckpointReusable(cp.versions, groundingOf(ctx))) {
       compatibleBatch.set(cp.checkpointKey, cp.payload as CompiledBatchBlock[]);
     }
   }
@@ -310,13 +379,17 @@ async function writeMissingBatches(
   const expectedOrders = plan.jobs.map((job) => job.order).sort((a, b) => a - b);
   let publishedPrefix = 0;
   let partialChain: Promise<void> = Promise.resolve();
+  // A preview refused because the lesson's sources changed: no further batch
+  // starts from the old ones (the next slice reads the new ones).
+  let groundingChanged = false;
   const schedulePartialPublish = () => {
     const prefix = readyBlockPrefix(results, expectedOrders);
     if (prefix.length <= publishedPrefix) return;
     publishedPrefix = prefix.length;
     partialChain = partialChain.then(async () => {
       try {
-        await store.publishPartial(fence, { blocks: prefix });
+        const published = await store.publishPartial(fence, { blocks: prefix, groundingKey: groundingOf(ctx) });
+        if (published.reason === "grounding_changed") groundingChanged = true;
       } catch {
         // Preview only — the next batch or the final publish recovers.
       }
@@ -333,12 +406,24 @@ async function writeMissingBatches(
   const missing = planned.filter(({ key }) => !results.has(key));
   const imagingTasks: Promise<void>[] = [];
   const imagingErrors: unknown[] = [];
+  let unstarted = 0;
+  // The first real failure stops the batches still in flight, so it is
+  // recorded at once (as a failure) and not only when they settle, possibly
+  // past the deadline, where it would pass for a budget stop.
+  const parentBudget = currentBudget();
+  const stopBatches = new AbortController();
+  const batchBudget = parentBudget ? deriveBudget(parentBudget, stopBatches.signal) : undefined;
+  const inBatchBudget = <R>(task: () => Promise<R>) => (batchBudget ? runWithBudget(batchBudget, task) : task());
+  const stopOnFailure = (error: unknown) => {
+    if (!isBudgetStop(error)) stopBatches.abort(new Error("Stopped after another lesson batch failed"));
+  };
+  let batchFailure: { error: unknown } | undefined;
   try {
-    await mapLimit(missing, BATCH_CONCURRENCY, async ({ batch, key }) => {
+    ({ skipped: unstarted } = await mapLimit(missing, BATCH_CONCURRENCY, ({ batch, key }) => inBatchBudget(async () => {
       const compiled = await generateBlockBatch({ batch, plan, kg: ctx.kg, lessonId: ctx.lesson.id, settings, invoke: writerInvoke });
       // Checkpoint the pre-image compiled batch (text is the expensive part to
       // recover); imaging happens after and re-derives on resume from the cache.
-      assertFenced(await store.upsertCheckpoint(fence, { checkpointKey: key, kind: "batch", payload: compiled, versions: CURRENT_CHECKPOINT_VERSIONS }));
+      assertFenced(await store.upsertCheckpoint(fence, { checkpointKey: key, kind: "batch", payload: compiled, versions: checkpointVersions(ctx) }));
       imagingTasks.push(
         (async () => {
           results.set(key, await finalizeBatchImages(compiled, imaging));
@@ -348,13 +433,27 @@ async function writeMissingBatches(
           imagingErrors.push(error);
         }),
       );
-    });
+    }), () => !groundingChanged && canStartBatch(), stopOnFailure));
+  } catch (error) {
+    batchFailure = { error };
   } finally {
     await Promise.all(imagingTasks);
+    await partialChain;
+    batchBudget?.dispose();
   }
-  if (imagingErrors.length > 0) throw imagingErrors[0];
+  // Once every batch has settled, in this order: a lost lease (nothing more
+  // may be written), then changed sources (a yield: the next slice writes
+  // from the new ones, so a writer or image failure meanwhile spends no
+  // attempt), then the failure itself.
+  const failures = [...(batchFailure ? [batchFailure.error] : []), ...imagingErrors];
+  const leaseLost = failures.find((error) => error instanceof LeaseLostError);
+  if (leaseLost) throw leaseLost;
+  if (groundingChanged) throw new LessonGroundingChangedError();
+  if (failures.length > 0) throw failures[0];
+  // Batches left unstarted for lack of budget: checkpoints hold the finished
+  // ones, so the next slice writes only the rest.
+  if (unstarted > 0) throw new BudgetExhaustedError(`${unstarted} lesson batches left for the next slice`);
 
-  await partialChain;
   return results;
 }
 
@@ -369,6 +468,7 @@ async function withReusableImages(plan: CompiledLessonPlan, imaging: FinalizeIma
       try {
         const existingImage = await findReusableImage(job.conceptIds, {
           ownerId: imaging.ownerId,
+          cacheScope: imaging.cacheScope,
           language: imaging.language,
           store: imaging.store,
         });

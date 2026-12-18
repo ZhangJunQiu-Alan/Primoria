@@ -4,6 +4,8 @@ const routeState = vi.hoisted(() => ({
   requireConfiguredAuthUser: vi.fn(),
   getCourse: vi.fn(),
   markLessonProgress: vi.fn(),
+  lockCourse: vi.fn(),
+  lockLessonForQuiz: vi.fn(),
   recordLearningEvent: vi.fn(),
   enqueueLearningProgressJob: vi.fn(),
   enqueueExtractorJob: vi.fn(),
@@ -26,6 +28,8 @@ vi.mock("@/lib/db/client", () => ({
 vi.mock("@/lib/courses/store", () => ({
   getCourse: routeState.getCourse,
   markLessonProgress: routeState.markLessonProgress,
+  lockCourse: routeState.lockCourse,
+  lockLessonForQuiz: routeState.lockLessonForQuiz,
 }));
 
 vi.mock("@/lib/learning-events/store", () => ({
@@ -51,6 +55,8 @@ vi.mock("@/lib/settings/user-settings", () => ({
 
 type TxOptions = {
   attemptedBlockIds?: string[];
+  /** Attempts with the quiz definition they answered (null: recorded before it was kept). */
+  attempted?: { blockId: string; quizDigest: string | null }[];
   insertError?: Error;
   existingAttempt?: {
     id: string;
@@ -84,7 +90,7 @@ function makeTx(opts: TxOptions = {}) {
     }),
     selectDistinct: () => ({
       from: () => ({
-        where: async () => (opts.attemptedBlockIds ?? []).map((blockId) => ({ blockId })),
+        where: async () => opts.attempted ?? (opts.attemptedBlockIds ?? []).map((blockId) => ({ blockId, quizDigest: null })),
       }),
     }),
   };
@@ -94,7 +100,7 @@ function makeTx(opts: TxOptions = {}) {
 function installDb(opts: TxOptions = {}) {
   const { tx, inserted } = makeTx(opts);
   const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(tx));
-  routeState.getDb.mockReturnValue({ transaction });
+  routeState.getDb.mockReturnValue({ transaction, select: tx.select });
   return { tx, inserted, transaction };
 }
 
@@ -118,6 +124,10 @@ const courseFixture = {
     },
   ],
 };
+
+function lockedLesson(blocks: unknown[] | null, overrides: Record<string, unknown> = {}) {
+  return blocks ? { blocks, status: "generated", progress: "not_started", role: "new", ...overrides } : null;
+}
 
 const SUBMISSION_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -144,6 +154,9 @@ describe("quiz route server-authoritative grading", () => {
     routeState.hasDatabaseUrl.mockReturnValue(true);
     routeState.requireConfiguredAuthUser.mockResolvedValue({ denied: null, user: { id: "u1" } });
     routeState.getCourse.mockResolvedValue(courseFixture);
+    routeState.lockCourse.mockResolvedValue(true);
+    routeState.lockLessonForQuiz.mockImplementation(async (_tx: unknown, input: { lessonId: string }) =>
+      lockedLesson(courseFixture.lessons.find((lesson) => lesson.id === input.lessonId)?.blocks ?? null));
     routeState.recordLearningEvent.mockResolvedValue(undefined);
     routeState.enqueueLearningProgressJob.mockResolvedValue({ kind: "queued", job: {} });
     routeState.enqueueExtractorJob.mockResolvedValue({ kind: "queued", job: {} });
@@ -196,6 +209,171 @@ describe("quiz route server-authoritative grading", () => {
     expect(events[1]).toMatchObject({ type: "quiz.submit", questionId: "q2", isCorrect: false });
     expect(routeState.markLessonProgress).not.toHaveBeenCalled();
     expect(routeState.enqueueLearningProgressJob).not.toHaveBeenCalled();
+  });
+
+  it("locks the course first and answers 404 when it is gone, writing nothing", async () => {
+    const { tx, inserted } = installDb();
+    routeState.lockCourse.mockResolvedValue(false);
+
+    const response = await postQuiz({
+      blockId: "b1",
+      answers: [
+        { kind: "single", questionId: "q1", selectedId: "a" },
+        { kind: "truefalse", questionId: "q2", selected: false },
+      ],
+    });
+
+    expect(response.status).toBe(404);
+    expect(routeState.lockCourse).toHaveBeenCalledWith(tx, "c1", "u1");
+    expect(inserted).toHaveLength(0);
+    expect(routeState.recordLearningEvent).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the lesson was removed after grading (404) or its quiz changed (409)", async () => {
+    const answers = [
+      { kind: "single", questionId: "q1", selectedId: "a" },
+      { kind: "truefalse", questionId: "q2", selected: false },
+    ];
+    for (const [blocks, status] of [[null, 404], [[], 404], ["changed", 409]] as const) {
+      vi.clearAllMocks();
+      const { inserted } = installDb();
+      routeState.lockCourse.mockResolvedValue(true);
+      const original = courseFixture.lessons[0].blocks!;
+      routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson(
+        blocks === "changed"
+          ? original.map((block) => (block.id === "b1" ? { ...block, questions: [] } : block))
+          : blocks,
+      ));
+      const response = await postQuiz({ blockId: "b1", answers });
+      expect(response.status).toBe(status);
+      expect(inserted).toHaveLength(0);
+      expect(routeState.recordLearningEvent).not.toHaveBeenCalled();
+      expect(routeState.applyQuizProgression).not.toHaveBeenCalled();
+      expect(routeState.enqueueLearningProgressJob).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses answers to the quiz as the browser showed it before a rewrite (409), unless already recorded", async () => {
+    const { quizDefinitionDigest } = await import("../src/lib/courses/quiz-definition");
+    const original = courseFixture.lessons[0].blocks[0].questions;
+    // The block was rewritten under the same id and question ids, before
+    // either server read: only the browser saw the old quiz.
+    const rewritten = original.map((question) => (question.id === "q1" ? { ...question, prompt: "New?", correctId: "b" } : question));
+    const rewrittenCourse = {
+      ...courseFixture,
+      lessons: [{ ...courseFixture.lessons[0], blocks: courseFixture.lessons[0].blocks.map((block) => (block.id === "b1" ? { ...block, questions: rewritten } : block)) }],
+    };
+    const answers = [{ kind: "single" as const, questionId: "q1", selectedId: "a" }];
+    const oldDigest = quizDefinitionDigest(original as never);
+    expect(oldDigest).not.toBe(quizDefinitionDigest(rewritten as never));
+
+    routeState.getCourse.mockResolvedValue(rewrittenCourse);
+    routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson(rewrittenCourse.lessons[0].blocks));
+    const { inserted } = installDb();
+    const stale = await postQuiz({ blockId: "b1", answers, quizDigest: oldDigest });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ code: "quiz_changed" });
+    expect(inserted).toHaveLength(0);
+    expect(routeState.recordLearningEvent).not.toHaveBeenCalled();
+    expect(routeState.applyQuizProgression).not.toHaveBeenCalled();
+
+    // Question ids that are gone now read as a changed quiz, not a bad request.
+    const gone = await postQuiz({ blockId: "b1", answers: [{ kind: "single", questionId: "q_old", selectedId: "a" }], quizDigest: oldDigest });
+    expect(gone.status).toBe(409);
+
+    // The same submission recorded before the rewrite replays its result.
+    installDb({ existingAttempt: { id: "qa_before", answers, score: 1, total: 2 } });
+    const replay = await postQuiz({ blockId: "b1", answers, quizDigest: oldDigest });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ attemptId: "qa_before", deduplicated: true });
+
+    // The quiz as it is now is graded against itself.
+    const fresh = installDb({ attemptedBlockIds: ["b1"] });
+    const current = await postQuiz({
+      blockId: "b1",
+      submissionId: "00000000-0000-4000-8000-000000000002",
+      answers: [{ kind: "single", questionId: "q1", selectedId: "b" }],
+      quizDigest: quizDefinitionDigest(rewritten as never),
+    });
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({ score: 1, total: 2 });
+    expect(fresh.inserted).toHaveLength(1);
+  });
+
+  it("refuses a preview lesson's quiz with 409 and writes nothing", async () => {
+    const { tx, inserted } = installDb({ attemptedBlockIds: ["b1", "b2"] });
+    routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson(courseFixture.lessons[0].blocks, { status: "generating" }));
+
+    const response = await postQuiz({ blockId: "b1", answers: [{ kind: "single", questionId: "q1", selectedId: "a" }] });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "lesson_generating" });
+    expect(routeState.lockLessonForQuiz).toHaveBeenCalledWith(tx, { courseId: "c1", lessonId: "l1", ownerId: "u1" });
+    expect(inserted).toHaveLength(0);
+    expect(routeState.recordLearningEvent).not.toHaveBeenCalled();
+    expect(routeState.markLessonProgress).not.toHaveBeenCalled();
+    expect(routeState.applyQuizProgression).not.toHaveBeenCalled();
+  });
+
+  it("judges completion from the lesson as locked, not the snapshot it graded against", async () => {
+    // Graded against a one-quiz snapshot; the published lesson now has b1 and b2.
+    const b1 = courseFixture.lessons[0].blocks[0];
+    const b2 = courseFixture.lessons[0].blocks[1];
+    routeState.getCourse.mockResolvedValue({ ...courseFixture, lessons: [{ ...courseFixture.lessons[0], blocks: [b1] }] });
+    routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson([b1, b2]));
+    installDb({ attemptedBlockIds: ["b1"] });
+
+    const answers = [{ kind: "single", questionId: "q1", selectedId: "a" }];
+    expect((await postQuiz({ blockId: "b1", answers })).status).toBe(200);
+    expect(routeState.markLessonProgress).not.toHaveBeenCalled();
+    expect(routeState.enqueueLearningProgressJob).not.toHaveBeenCalled();
+    expect(routeState.enqueueExtractorJob).not.toHaveBeenCalled();
+    expect(routeState.applyQuizProgression.mock.calls[0]?.[1]).toMatchObject({ lessonCompleted: false });
+
+    // A lesson the locked row shows completed already earns no second completion.
+    vi.clearAllMocks();
+    routeState.getCourse.mockResolvedValue(courseFixture);
+    routeState.lockCourse.mockResolvedValue(true);
+    routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson([b1, b2], { progress: "completed", role: "remediation" }));
+    installDb({ attemptedBlockIds: ["b1", "b2"] });
+    expect((await postQuiz({ blockId: "b1", answers })).status).toBe(200);
+    expect(routeState.applyQuizProgression.mock.calls[0]?.[1]).toMatchObject({ lessonCompleted: false, lessonRole: "remediation" });
+  });
+
+  it("replays a recorded submission whose block was since removed or made another kind", async () => {
+    const answers = [{ kind: "single" as const, questionId: "q1", selectedId: "a" }];
+    const recorded = { id: "qa_before", answers, score: 1, total: 2 };
+    const asText = {
+      ...courseFixture,
+      lessons: [{ ...courseFixture.lessons[0], blocks: courseFixture.lessons[0].blocks.map((block) => (block.id === "b1" ? { id: "b1", type: "text", content: "Now prose." } : block)) }],
+    };
+    const without = { ...courseFixture, lessons: [{ ...courseFixture.lessons[0], blocks: courseFixture.lessons[0].blocks.filter((block) => block.id !== "b1") }] };
+    for (const course of [asText, without]) {
+      routeState.getCourse.mockResolvedValue(course);
+      const { transaction, inserted } = installDb({ existingAttempt: recorded });
+      const replay = await postQuiz({ blockId: "b1", answers });
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ attemptId: "qa_before", deduplicated: true });
+      expect(transaction).not.toHaveBeenCalled();
+      expect(inserted).toHaveLength(0);
+
+      installDb({ existingAttempt: recorded });
+      const other = await postQuiz({ blockId: "b1", answers: [{ kind: "single", questionId: "q1", selectedId: "b" }] });
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ code: "idempotency_conflict" });
+
+      installDb();
+      expect((await postQuiz({ blockId: "b1", answers })).status).toBe(404);
+    }
+
+    // Made another kind between the first read and the locked one.
+    routeState.getCourse.mockResolvedValue(courseFixture);
+    routeState.lockLessonForQuiz.mockResolvedValue(lockedLesson(asText.lessons[0].blocks));
+    installDb({ existingAttempt: recorded });
+    const raced = await postQuiz({ blockId: "b1", answers });
+    expect(raced.status).toBe(200);
+    expect(await raced.json()).toMatchObject({ attemptId: "qa_before", deduplicated: true });
+    expect(routeState.recordLearningEvent).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown block with 404 and never opens a transaction", async () => {
@@ -334,6 +512,28 @@ describe("quiz route server-authoritative grading", () => {
       expect.objectContaining({ ownerId: "u1", lessonCompleted: true, timeZone: "UTC" }),
     );
     expect(routeState.applyQuizProgression.mock.calls[0]?.[1]).not.toHaveProperty("courseCompleted");
+  });
+
+  it("does not complete the lesson on an answer to a quiz since rewritten under the same block id", async () => {
+    const { quizDefinitionDigest } = await import("../src/lib/courses/quiz-definition");
+    const b1 = courseFixture.lessons[0].blocks[0].questions;
+    const answerB2 = { blockId: "b2", answers: [{ kind: "single", questionId: "q3", selectedId: "x" }] };
+
+    // b1 was answered as another quiz before it was rewritten.
+    const { inserted } = installDb({ attempted: [{ blockId: "b1", quizDigest: "an_old_definition" }, { blockId: "b2", quizDigest: null }] });
+    expect((await postQuiz(answerB2)).status).toBe(200);
+    expect(inserted[0]).toMatchObject({ blockId: "b2", quizDigest: quizDefinitionDigest(courseFixture.lessons[0].blocks[1].questions as never) });
+    expect(routeState.markLessonProgress).not.toHaveBeenCalled();
+    expect(routeState.enqueueLearningProgressJob).not.toHaveBeenCalled();
+    expect(routeState.enqueueExtractorJob).not.toHaveBeenCalled();
+
+    // Answered as it is now: complete.
+    vi.clearAllMocks();
+    installDb({
+      attempted: [{ blockId: "b1", quizDigest: quizDefinitionDigest(b1 as never) }, { blockId: "b2", quizDigest: null }],
+    });
+    expect((await postQuiz({ ...answerB2, submissionId: "00000000-0000-4000-8000-000000000003" })).status).toBe(200);
+    expect(routeState.enqueueLearningProgressJob).toHaveBeenCalled();
   });
 });
 

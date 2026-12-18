@@ -11,9 +11,12 @@ import {
 } from "@/lib/knowledge-graph/course-context";
 import { recordLearningEvent } from "@/lib/learning-events/store";
 import { getCourseIntake, attachCourseIntake, courseIntakePreparationKey } from "@/lib/courses/course-intake-store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const AnchorRequestSchema = z.object({
   intakeId: z.string().optional(),
@@ -50,7 +53,7 @@ function userFacingError(error: unknown) {
 // graph/topic anchor; the server resolves the authoritative CourseContext before
 // initializing/reusing the Course outline and enqueueing its first Lesson Job.
 // A long-running worker generates the lesson; closing the page does not stop it.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -116,3 +119,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: userFacingError(error) }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

@@ -70,6 +70,8 @@ function main() {
   assert(detail.includes('event.key !== "ArrowLeft" && event.key !== "ArrowRight"') && detail.includes("isTypingTarget"), "arrow keys step through the lesson unless the learner is typing or using an interactive");
   assert(detail.includes("router.push(`/course/${course.id}/outline`)"), "reader close and Done return to the course outline");
   assert(detail.includes("isPracticeBlock(currentBlock)"), "reader reserves Check behavior for practice blocks");
+  assert(detail.includes('className="lesson-next" onClick={runPrimaryAction} disabled={checkBlocked}'), "reader Check is disabled while the quiz is generating or saving");
+  assert(detail.includes("onPracticeStateChange={reportPracticeState}"), "reader follows the quiz state for its Check button");
   assert(detail.includes("course-quiz-submit:not(:disabled)") && detail.includes("worksheet-reveal-btn"), "reader Check delegates to existing quiz and worksheet controls");
   assert(detail.includes("contentLanguage={course.language}"), "reader passes persisted course language to block chrome");
   assert(detail.includes("const [sidebarCollapsed, setSidebarCollapsed] = useState(true)"), "Course Tutor AI rail starts collapsed by default");

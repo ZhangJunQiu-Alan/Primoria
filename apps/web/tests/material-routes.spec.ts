@@ -9,9 +9,8 @@ const state = vi.hoisted(() => ({
   listMaterials: vi.fn(),
   deleteMaterial: vi.fn(),
   getMaterialsByIds: vi.fn(),
-  getOrCreateMaterialGraph: vi.fn(),
-  initializeCourseOutline: vi.fn(),
-  enqueueLessonGenerationJob: vi.fn(),
+  prepareMaterialGraph: vi.fn(),
+  settleMaterialSetCourse: vi.fn(),
   getUserPreferences: vi.fn(),
   getCourse: vi.fn(),
   ensureUnsortedFolder: vi.fn(),
@@ -30,6 +29,7 @@ const state = vi.hoisted(() => ({
   createFolderCourse: vi.fn(),
   syncFolderCourse: vi.fn(),
   loadFolderCourseState: vi.fn(),
+  takeUpload: vi.fn(),
 }));
 
 vi.mock("../src/lib/auth/guard", () => ({ requireConfiguredAuthUser: state.requireConfiguredAuthUser }));
@@ -40,8 +40,10 @@ vi.mock("../src/lib/materials/store", () => ({
   listMaterials: state.listMaterials,
   deleteMaterial: state.deleteMaterial,
   getMaterialsByIds: state.getMaterialsByIds,
+  MaterialFolderGoneError: class MaterialFolderGoneError extends Error {},
 }));
-vi.mock("../src/lib/materials/material-graph-store", () => ({ getOrCreateMaterialGraph: state.getOrCreateMaterialGraph }));
+vi.mock("../src/lib/materials/material-graph-store", () => ({ prepareMaterialGraph: state.prepareMaterialGraph }));
+vi.mock("../src/lib/materials/material-set-course", () => ({ settleMaterialSetCourse: state.settleMaterialSetCourse }));
 vi.mock("../src/lib/materials/folders", async () => {
   const { FolderInputError } = await vi.importActual<typeof import("../src/lib/materials/folders")>("../src/lib/materials/folders");
   return {
@@ -73,13 +75,13 @@ vi.mock("../src/lib/materials/folder-course", async () => {
   };
 });
 vi.mock("../src/lib/i18n/server", () => ({ resolveUiLanguageForUser: async () => "zh" }));
-vi.mock("../src/lib/ai/deepagent/course-generator", () => ({ initializeCourseOutline: state.initializeCourseOutline }));
-vi.mock("../src/lib/courses/lesson-generation-jobs", () => ({
-  enqueueLessonGenerationJob: state.enqueueLessonGenerationJob,
-  toLessonGenerationJobSummary: (job: unknown) => job,
-}));
+vi.mock("../src/lib/courses/lesson-generation-jobs", () => ({ toLessonGenerationJobSummary: (job: unknown) => job }));
 vi.mock("../src/lib/settings/user-settings", () => ({ getUserPreferences: state.getUserPreferences }));
 vi.mock("../src/lib/courses/store", () => ({ getCourse: state.getCourse, courseToRow: vi.fn(), lessonToRow: vi.fn() }));
+vi.mock("../src/lib/uploads/parts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/uploads/parts")>()),
+  takeUpload: state.takeUpload,
+}));
 
 const user = { id: "u1", email: "u1@example.com", displayName: "U1" };
 
@@ -142,6 +144,37 @@ describe("material routes", () => {
     expect(duplicate.status).toBe(200);
   });
 
+  it("ingests a file the browser sent in parts", async () => {
+    state.insertMaterial.mockResolvedValue({ material: { id: "lm_parts" }, duplicate: false });
+    state.takeUpload.mockResolvedValue(new TextEncoder().encode(longText));
+    const { POST } = await import("../src/app/api/materials/route");
+    const upload = { uploadId: "upload_aaaaaaaaaaaaaaaa", partCount: 1 };
+
+    const response = await POST(jsonRequest("http://primoria.test/api/materials", { upload, fileName: "notes.txt", mimeType: "text/plain", folderId: "mf_sec", role: "lecture" }));
+    expect(response.status).toBe(201);
+    expect(state.takeUpload).toHaveBeenCalledWith("u1", upload);
+    expect(state.insertMaterial.mock.calls[0][2]).toEqual({ folderId: "mf_sec", role: "lecture" });
+
+    const invalid = await POST(jsonRequest("http://primoria.test/api/materials", { upload: { uploadId: "../x", partCount: 1 }, fileName: "notes.txt" }));
+    expect(invalid.status).toBe(400);
+  });
+
+  it("refuses an assembled upload over the material limit", async () => {
+    state.takeUpload.mockResolvedValue(new Uint8Array(8 * 1024 * 1024 + 1));
+    const { POST } = await import("../src/app/api/materials/route");
+    const response = await POST(jsonRequest("http://primoria.test/api/materials", { upload: { uploadId: "upload_aaaaaaaaaaaaaaaa", partCount: 3 }, fileName: "big.pdf" }));
+    expect(response.status).toBe(413);
+    expect(state.insertMaterial).not.toHaveBeenCalled();
+  });
+
+  it("reports an incomplete part upload as a conflict", async () => {
+    const { UploadError } = await import("../src/lib/uploads/parts");
+    state.takeUpload.mockRejectedValue(new UploadError("upload_incomplete", "The upload is incomplete. Please retry."));
+    const { POST } = await import("../src/app/api/materials/route");
+    const response = await POST(jsonRequest("http://primoria.test/api/materials", { upload: { uploadId: "upload_aaaaaaaaaaaaaaaa", partCount: 2 }, fileName: "notes.txt" }));
+    expect(response.status).toBe(409);
+  });
+
   it("stores an unlocked PDF through the real parser and preserves its pages", async () => {
     state.insertMaterial.mockResolvedValue({ material: { id: "lm_pdf" }, duplicate: false });
     const { POST } = await import("../src/app/api/materials/route");
@@ -183,6 +216,11 @@ describe("material routes", () => {
     expect((await POST(withFolder("mf_someone_else"))).status).toBe(404);
     expect((await POST(withFolder("mf_sec", "homework"))).status).toBe(400);
     expect(state.insertMaterial).toHaveBeenCalledTimes(1);
+
+    // The folder was deleted while the file was read: not found, not 503.
+    const { MaterialFolderGoneError } = await import("../src/lib/materials/store");
+    state.insertMaterial.mockRejectedValueOnce(new MaterialFolderGoneError());
+    expect((await POST(withFolder("mf_sec"))).status).toBe(404);
   });
 
   it("rejects bad uploads with safe codes before storing", async () => {
@@ -230,24 +268,42 @@ describe("material routes", () => {
 
   it("builds a course from owned materials through the normal outline + job pipeline", async () => {
     state.getMaterialsByIds.mockResolvedValue([materialRow("lm_b", { language: "zh" }), materialRow("lm_a", { language: "zh" })]);
-    const graph = { graphId: "mat_0123456789abcdef", subject: "熵与信息", topics: [] };
-    state.getOrCreateMaterialGraph.mockResolvedValue({ record: { graphId: graph.graphId, title: graph.subject, graph }, created: true });
-    state.initializeCourseOutline.mockResolvedValue({ course: { id: "crs_1" }, firstLesson: { id: "lsn_1" }, summary: { id: "crs_1" } });
-    state.enqueueLessonGenerationJob.mockResolvedValue({ job: { id: "ljob_1" } });
+    const prepared = { graphId: "mat_0123456789abcdef", ownerId: "u1", draft: null };
+    state.prepareMaterialGraph.mockResolvedValue(prepared);
+    state.settleMaterialSetCourse.mockResolvedValue({
+      course: { id: "crs_1" },
+      firstLesson: { id: "lsn_1" },
+      summary: { id: "crs_1" },
+      isNewCourse: true,
+      enqueued: { job: { id: "ljob_1" } },
+    });
 
     const { POST } = await import("../src/app/api/materials/courses/route");
     const response = await POST(jsonRequest("http://primoria.test/api/materials/courses", { materialIds: ["lm_a", "lm_b", "lm_a"] }));
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ courseId: "crs_1", lessonId: "lsn_1", job: { id: "ljob_1" }, summary: { id: "crs_1" } });
 
-    const graphInput = state.getOrCreateMaterialGraph.mock.calls[0][0];
+    const graphInput = state.prepareMaterialGraph.mock.calls[0][0];
     expect(graphInput.ownerId).toBe("u1");
     expect(graphInput.materials.map((m: { id: string }) => m.id)).toEqual(["lm_a", "lm_b"]);
     expect(graphInput.language).toBe("zh");
-    expect(state.initializeCourseOutline).toHaveBeenCalledWith(
-      expect.objectContaining({ ownerId: "u1", generatedGraph: graph, language: "zh", summary: "基于你上传的资料《Title lm_a》《Title lm_b》生成的课程" }),
-    );
-    expect(state.enqueueLessonGenerationJob).toHaveBeenCalledWith({ ownerId: "u1", courseId: "crs_1", lessonId: "lsn_1" });
+    expect(state.settleMaterialSetCourse).toHaveBeenCalledWith({
+      ownerId: "u1",
+      materialIds: ["lm_a", "lm_b"],
+      prepared,
+      language: "zh",
+      summary: "基于你上传的资料《Title lm_a》《Title lm_b》生成的课程",
+    });
+  });
+
+  it("creates nothing when a selected file was deleted while the graph was designed", async () => {
+    state.getMaterialsByIds.mockResolvedValue([materialRow("lm_a")]);
+    state.prepareMaterialGraph.mockResolvedValue({ graphId: "mat_0123456789abcdef", ownerId: "u1", draft: null });
+    state.settleMaterialSetCourse.mockResolvedValue(null);
+    const { POST } = await import("../src/app/api/materials/courses/route");
+    const response = await POST(jsonRequest("http://primoria.test/api/materials/courses", { materialIds: ["lm_a"] }));
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("materials_changed");
   });
 
   it("returns 404 for materials the learner does not own and 422 when no grounded graph results", async () => {
@@ -256,11 +312,11 @@ describe("material routes", () => {
     const notOwned = await POST(jsonRequest("http://primoria.test/api/materials/courses", { materialIds: ["lm_a", "lm_other"] }));
     expect(notOwned.status).toBe(404);
 
-    state.getOrCreateMaterialGraph.mockResolvedValue(null);
+    state.prepareMaterialGraph.mockResolvedValue(null);
     const ungrounded = await POST(jsonRequest("http://primoria.test/api/materials/courses", { materialIds: ["lm_a"] }));
     expect(ungrounded.status).toBe(422);
     expect((await ungrounded.json()).code).toBe("material_graph_failed");
-    expect(state.initializeCourseOutline).not.toHaveBeenCalled();
+    expect(state.settleMaterialSetCourse).not.toHaveBeenCalled();
 
     const invalid = await POST(jsonRequest("http://primoria.test/api/materials/courses", { materialIds: [] }));
     expect(invalid.status).toBe(400);

@@ -193,22 +193,23 @@ Sandbox widgets execute in an iframe with dependency allowlisting, theme and SVG
 helpers, resize/prompt bridges, and deferred script execution. External library
 URLs are single-sourced in `packages/contracts`.
 
-## 7. Durable workers and health
+## 7. Durable jobs and health
 
-Three Web worker processes consume Postgres queues:
+Postgres job queues are consumed by the app's job executor
+(`/api/internal/jobs/run`), which every enqueue kicks and a cron sweep backs up:
 
-- `worker:lesson-generation` materializes planned lessons;
-- `worker:learning-progress` projects mastery and next-step recommendations;
-- `worker:extractor` prioritizes profile Facts Intake, then per-lecture material
-  KG jobs, then lesson extractor jobs.
+- `lessonGeneration` materializes planned lessons in resumable slices;
+- `learningProgress` projects mastery and next-step recommendations;
+- `profileFactIntake`, then per-lecture `lectureKg`, then lesson `extractor`
+  jobs build learner facts and lecture knowledge graphs;
+- `agentRun` finishes tutor runs requeued before output.
 
-Jobs use leases, heartbeats, fencing, idempotent completion, bounded retry, and
-stale recovery. `/api/health` reports DB/KG/embedding state plus queue counts,
-oldest-job age, expired leases, and worker heartbeat state. A queue past the
-configured stall threshold degrades readiness.
-`/api/health` and `/api/health/ready` additionally require Agent readiness and
-return 503 unless KG/DB health, queues/workers, and Agent are all healthy.
-`/api/health/live` is the separate liveness route.
+Jobs use 2-minute leases with heartbeats, fencing, idempotent completion,
+bounded retry, and stale recovery; a slice stops claiming at its time budget and
+lesson generation yields with checkpoints. `/api/health` reports DB/KG/embedding
+state plus queue counts, oldest-job age and expired leases; a queue past the
+configured stall threshold makes `/api/health` and `/api/health/ready` return
+503. `/api/health/live` is the separate liveness route.
 
 ## 8. Persistence and deployment
 
@@ -216,9 +217,10 @@ Drizzle owns App/Auth/Course schema, versioned Web SQL owns KG/pgvector, and
 `apps/agent/db/migrations` owns `agent_runtime`. `pnpm db:bootstrap` applies all
 three owners idempotently; KG content and embeddings are imported separately.
 
-The selected database is managed Supabase PostgreSQL; use
-`docker-compose.supabase.yml` and [the managed deployment runbook](supabase-deployment.md).
-Application services remain server-hosted and authentication remains Web-owned.
+The database is managed Supabase PostgreSQL and the app runs on Vercel
+functions; see [the deployment runbook](deployment.md). There is no separate
+Agent or worker process: the tutor runs in-process and background jobs run in
+the app's executor route. Authentication remains Web-owned.
 Lesson image bytes use the private Supabase Storage `lesson-media` bucket when
 configured, served through Web's media API; unconfigured local/isolated setups
 can keep bytes in PostgreSQL. Browser clients never receive the Storage secret.

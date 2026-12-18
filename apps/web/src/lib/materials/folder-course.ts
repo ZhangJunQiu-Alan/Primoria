@@ -1,18 +1,26 @@
-import { createHash } from "node:crypto";
-
-import { buildCourseScopeKey, initializeCourseOutline, plannedBundleLessons } from "../ai/deepagent/course-generator";
+import {
+  buildCourseScopeKey,
+  initializeCourseOutline,
+  isOwnerScopeUniqueViolation,
+  scheduleNewCourseFollowUps,
+} from "../ai/deepagent/course-generator";
 import { enqueueLessonGenerationJob } from "../courses/lesson-generation-jobs";
 import { getCourseByScopeKey, insertPlannedLesson } from "../courses/store";
-import type { Lesson } from "../courses/types";
-import { getDb } from "../db/client";
-import { buildConceptFrontierOutline } from "../knowledge-graph/concept-frontier";
-import type { TopicGraph } from "../knowledge-graph/topic-graph";
+import type { Course } from "../courses/types";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { getDb, type DbOrTx, type DbTransaction } from "../db/client";
+import { courses, lessonGenerationJobs, lessons } from "../db/schema";
 import { listConceptMasteryByOwner } from "../mastery/owner-store";
-import { getUserPreferences } from "../settings/user-settings";
+import { getUserPreferences, type UserPreferences } from "../settings/user-settings";
 import { folderGraphId } from "./folder-graph";
+import { folderGraphTeachable } from "./folder-graph-teachable";
 import { getFolder } from "./folders";
+import { planFolderCourseAdditions, reconcileFolderCourses } from "./folder-course-reconcile";
+import { lockFolderGraphs } from "./lecture-kg-jobs";
 import { getMaterialGraph } from "./material-graph-store";
 import { scheduleMaterialIndexing } from "./semantic-index";
+
+export { planFolderCourseAdditions };
 
 // Course from a subject folder's KG (docs/product/subject-folders.md §4.4):
 // the normal concept-frontier outline (2–3 unmastered concepts per lesson, in
@@ -36,65 +44,6 @@ export function folderCourseScopeKey(folderId: string): string {
   return buildCourseScopeKey({ graphId: folderGraphId(folderId) })!;
 }
 
-const syncLessonId = (courseId: string, conceptIds: string[]) =>
-  `lsn_${createHash("sha256").update(`${courseId}:${conceptIds.join(",")}`).digest("hex").slice(0, 20)}`;
-
-/** Pure: planned lessons for graph concepts no lesson covers (mastered ones
- * skipped). New concepts are split by the gap they belong to — before the
- * first existing lesson that teaches a later concept, or at the end — and
- * each gap is grouped into lessons of 2–3 by the normal concept frontier, so
- * one new lesson never mixes concepts from two places in the course. Ids are
- * deterministic per course and concept set, so a repeated sync inserts
- * nothing twice. */
-export function planFolderCourseAdditions(input: {
-  courseId: string;
-  lessons: Pick<Lesson, "sortKey" | "conceptIds">[];
-  graph: TopicGraph;
-  mastered: ReadonlySet<string>;
-  language: string | null;
-  now: number;
-}): Lesson[] {
-  const order = new Map<string, number>();
-  for (const topic of input.graph.topics) for (const concept of topic.conceptIds) order.set(concept.conceptId, order.size);
-  const covered = input.lessons.flatMap((lesson) => lesson.conceptIds ?? []);
-  const frontier = (skip: Iterable<string>) =>
-    buildConceptFrontierOutline({ graph: input.graph, startTopicId: null, targetConceptId: null, masteredConceptIds: new Set(skip) });
-  const remaining = frontier([...input.mastered, ...covered]).flatMap((bundle) => bundle.conceptIds);
-  if (remaining.length === 0) return [];
-
-  const firstIndex = (conceptIds: string[] | undefined) =>
-    Math.min(...(conceptIds ?? []).map((id) => order.get(id) ?? Number.POSITIVE_INFINITY));
-  const existing = [...input.lessons].sort((a, b) => a.sortKey - b.sortKey);
-  const gaps = new Map<number, string[]>();
-  for (const conceptId of remaining) {
-    const index = order.get(conceptId)!;
-    // Lessons whose concepts all left the graph are not anchors.
-    const next = existing.findIndex((entry) => {
-      const entryIndex = firstIndex(entry.conceptIds);
-      return Number.isFinite(entryIndex) && entryIndex > index;
-    });
-    gaps.set(next, [...(gaps.get(next) ?? []), conceptId]);
-  }
-
-  const out: Lesson[] = [];
-  for (const [next, conceptIds] of gaps) {
-    const inGap = new Set(conceptIds);
-    const group = plannedBundleLessons(frontier([...order.keys()].filter((id) => !inGap.has(id))), input.language, input.now);
-    group.forEach((lesson, i) => {
-      let sortKey: number;
-      if (next === -1) {
-        sortKey = (existing[existing.length - 1]?.sortKey ?? 0) + i + 1;
-      } else {
-        const hi = existing[next].sortKey;
-        const lo = next > 0 ? existing[next - 1].sortKey : hi - 1;
-        sortKey = lo + ((hi - lo) * (i + 1)) / (group.length + 1);
-      }
-      out.push({ ...lesson, id: syncLessonId(input.courseId, lesson.conceptIds ?? []), sortKey });
-    });
-  }
-  return out.sort((a, b) => a.sortKey - b.sortKey);
-}
-
 async function folderGraph(ownerId: string, folderId: string) {
   const folder = await getFolder(ownerId, folderId);
   if (!folder || folder.kind !== "subject") throw new FolderCourseError("folder_not_found", "Folder not found.");
@@ -111,7 +60,7 @@ export async function loadFolderCourseState(ownerId: string, folderId: string): 
   const course = await getCourseByScopeKey(ownerId, folderCourseScopeKey(folderId));
   if (!course) return null;
   const record = await getMaterialGraph(folderGraphId(folderId), ownerId);
-  const additions = record
+  const additions = record && await folderGraphTeachable(getDb(), record)
     ? planFolderCourseAdditions({
         courseId: course.id,
         lessons: course.lessons,
@@ -131,65 +80,156 @@ export async function loadFolderCourseState(ownerId: string, folderId: string): 
 
 /** Create (or reuse) the folder's course; the first lesson generates in a worker. */
 export async function createFolderCourse(ownerId: string, folderId: string): Promise<{ courseId: string; created: boolean }> {
-  const { folder, record } = await folderGraph(ownerId, folderId);
-  if (!record || record.graph.topics.length === 0) throw new FolderCourseError("no_graph", "This folder has no analyzed lectures yet.");
-  const existing = await getCourseByScopeKey(ownerId, folderCourseScopeKey(folderId));
-  if (existing) return { courseId: existing.id, created: false };
-
+  const folder = await getFolder(ownerId, folderId);
+  if (!folder || folder.kind !== "subject") throw new FolderCourseError("folder_not_found", "Folder not found.");
+  // Read before the transaction (a pool may have a single connection).
   const preferences = await getUserPreferences(ownerId);
-  const preferred = preferences.contentLanguage;
-  const language = preferred === "zh" || preferred === "en" ? preferred : record.language === "en" ? "en" : "zh";
-  const { course, firstLesson, isNewCourse } = await initializeCourseOutline({
+  const mastered = await masteredConcepts(ownerId, folderGraphId(folderId));
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await getDb().transaction((tx) => settleFolderCourse(tx, { ownerId, folderId, folderName: folder.name, preferences, mastered }));
+      // Thrown once the transaction has committed (an orphan it removed stays removed).
+      if (!result) throw new FolderCourseError("no_graph", "This folder has no analyzed lectures yet.");
+      if (result.newCourse) {
+        scheduleNewCourseFollowUps(result.newCourse, ownerId);
+        scheduleMaterialIndexing(ownerId, result.materialIds);
+      }
+      return { courseId: result.courseId, created: Boolean(result.newCourse) };
+    } catch (error) {
+      // A course for this scope committed outside the folder lock: look again.
+      if (attempt === 0 && isOwnerScopeUniqueViolation(error)) continue;
+      throw error;
+    }
+  }
+}
+
+/** The whole decision under the folder's graph lock, in one transaction: the
+ * graph and the folder's course are read as they are now, and a course is
+ * created or reused with its first lesson queued, or removed, before any
+ * rebuild or other creator can act. An existing course is locked before its
+ * lessons (the course → job → lesson order of publication and deletion). A
+ * course nothing has started (no lesson job, every lesson planned: a creation
+ * that failed midway) is reconciled to the graph and started; one with
+ * nothing left to teach, or on a graph that is gone, is removed. Null: the
+ * folder has no graph (nothing to create). */
+async function settleFolderCourse(
+  tx: DbTransaction,
+  input: { ownerId: string; folderId: string; folderName: string; preferences: UserPreferences; mastered: Set<string> },
+): Promise<{ courseId: string; newCourse: Course | null; materialIds: string[] } | null> {
+  const { ownerId, folderId } = input;
+  await lockFolderGraphs(tx, [folderId]);
+  const record = await getMaterialGraph(folderGraphId(folderId), ownerId, tx);
+  const graph = record && await folderGraphTeachable(tx, record) ? record : null;
+  const [existing] = await tx
+    .select({ id: courses.id })
+    .from(courses)
+    .where(and(eq(courses.ownerId, ownerId), eq(courses.scopeKey, folderCourseScopeKey(folderId)), isNull(courses.archivedAt)))
+    .limit(1)
+    .for("update");
+  if (existing) {
+    if (await courseStarted(tx, ownerId, existing.id)) return { courseId: existing.id, newCourse: null, materialIds: [] };
+    if (graph) {
+      await reconcileFolderCourses(tx, ownerId, graph.graph);
+      const first = await firstLesson(tx, ownerId, existing.id);
+      if (first) {
+        await enqueueLessonGenerationJob({ ownerId, courseId: existing.id, lessonId: first }, tx);
+        return { courseId: existing.id, newCourse: null, materialIds: [] };
+      }
+    }
+    await tx.delete(courses).where(and(eq(courses.id, existing.id), eq(courses.ownerId, ownerId)));
+  }
+  if (!graph) return null;
+
+  const preferred = input.preferences.contentLanguage;
+  const language = preferred === "zh" || preferred === "en" ? preferred : graph.language === "en" ? "en" : "zh";
+  const { course, firstLesson: first } = await initializeCourseOutline({
     ownerId,
-    topic: record.title,
+    topic: graph.title,
     source: "cold_start",
     language,
-    generatedGraph: record.graph,
+    generatedGraph: graph.graph,
     summary: language === "zh"
-      ? `按文件夹「${folder.name}」里的讲义与知识图谱生成的课程`
-      : `A course built from the lectures and knowledge graph in your "${folder.name}" folder`,
+      ? `按文件夹「${input.folderName}」里的讲义与知识图谱生成的课程`
+      : `A course built from the lectures and knowledge graph in your "${input.folderName}" folder`,
+    db: tx,
+    masteredConceptIds: input.mastered,
   });
-  if (isNewCourse) {
-    await enqueueLessonGenerationJob({ ownerId, courseId: course.id, lessonId: firstLesson.id });
-    scheduleMaterialIndexing(ownerId, record.materialIds);
-  }
-  return { courseId: course.id, created: isNewCourse };
+  await enqueueLessonGenerationJob({ ownerId, courseId: course.id, lessonId: first.id }, tx);
+  return { courseId: course.id, newCourse: course, materialIds: graph.materialIds };
+}
+
+/** A course has started once any of its lessons has a job or left "planned". */
+async function courseStarted(tx: DbOrTx, ownerId: string, courseId: string): Promise<boolean> {
+  const [job] = await tx
+    .select({ id: lessonGenerationJobs.id })
+    .from(lessonGenerationJobs)
+    .where(and(eq(lessonGenerationJobs.courseId, courseId), eq(lessonGenerationJobs.ownerId, ownerId)))
+    .limit(1);
+  if (job) return true;
+  const [lesson] = await tx
+    .select({ id: lessons.id })
+    .from(lessons)
+    .where(and(eq(lessons.courseId, courseId), eq(lessons.ownerId, ownerId), ne(lessons.status, "planned")))
+    .limit(1);
+  return Boolean(lesson);
+}
+
+async function firstLesson(tx: DbOrTx, ownerId: string, courseId: string): Promise<string | null> {
+  const [first] = await tx
+    .select({ id: lessons.id })
+    .from(lessons)
+    .where(and(eq(lessons.courseId, courseId), eq(lessons.ownerId, ownerId)))
+    .orderBy(asc(lessons.sortKey))
+    .limit(1);
+  return first?.id ?? null;
 }
 
 /** Insert planned lessons for concepts later lectures added. */
 export async function syncFolderCourse(ownerId: string, folderId: string): Promise<{ courseId: string; added: number }> {
-  const { record } = await folderGraph(ownerId, folderId);
-  const course = await getCourseByScopeKey(ownerId, folderCourseScopeKey(folderId));
-  if (!course) throw new FolderCourseError("no_course", "This folder has no course yet.");
-  if (!record) return { courseId: course.id, added: 0 };
-  const additions = planFolderCourseAdditions({
-    courseId: course.id,
-    lessons: course.lessons,
-    graph: record.graph,
-    mastered: await masteredConcepts(ownerId, record.graphId),
-    language: course.language ?? null,
-    now: Date.now(),
-  });
-  if (additions.length > 0) {
-    await getDb().transaction(async (tx) => {
-      for (const lesson of additions) {
-        await insertPlannedLesson(
-          {
-            id: lesson.id,
-            courseId: course.id,
-            ownerId,
-            topicId: lesson.topicId ?? null,
-            title: lesson.title,
-            description: lesson.description,
-            role: "new",
-            sortKey: lesson.sortKey,
-            conceptIds: lesson.conceptIds ?? [],
-          },
-          tx,
-        );
-      }
+  const { record: initial } = await folderGraph(ownerId, folderId);
+  const mastered = initial ? await masteredConcepts(ownerId, initial.graphId) : new Set<string>();
+  // Planned and inserted under the folder's graph lock, from the graph and
+  // lessons as they are then: a rebuild cannot remove concepts in between.
+  const result = await getDb().transaction(async (tx) => {
+    await lockFolderGraphs(tx, [folderId]);
+    const record = await getMaterialGraph(folderGraphId(folderId), ownerId, tx);
+    // The course is locked before its lessons are read and added (a deletion
+    // locks the course first too).
+    const [locked] = await tx
+      .select({ id: courses.id })
+      .from(courses)
+      .where(and(eq(courses.ownerId, ownerId), eq(courses.scopeKey, folderCourseScopeKey(folderId)), isNull(courses.archivedAt)))
+      .limit(1)
+      .for("update");
+    const course = locked ? await getCourseByScopeKey(ownerId, folderCourseScopeKey(folderId), tx) : undefined;
+    if (!course) throw new FolderCourseError("no_course", "This folder has no course yet.");
+    if (!record || !(await folderGraphTeachable(tx, record))) return { courseId: course.id, added: 0, materialIds: [] as string[] };
+    const additions = planFolderCourseAdditions({
+      courseId: course.id,
+      lessons: course.lessons,
+      graph: record.graph,
+      mastered,
+      language: course.language ?? null,
+      now: Date.now(),
     });
-    scheduleMaterialIndexing(ownerId, record.materialIds);
-  }
-  return { courseId: course.id, added: additions.length };
+    for (const lesson of additions) {
+      await insertPlannedLesson(
+        {
+          id: lesson.id,
+          courseId: course.id,
+          ownerId,
+          topicId: lesson.topicId ?? null,
+          title: lesson.title,
+          description: lesson.description,
+          role: "new",
+          sortKey: lesson.sortKey,
+          conceptIds: lesson.conceptIds ?? [],
+        },
+        tx,
+      );
+    }
+    return { courseId: course.id, added: additions.length, materialIds: record.materialIds };
+  });
+  if (result.added > 0) scheduleMaterialIndexing(ownerId, result.materialIds);
+  return { courseId: result.courseId, added: result.added };
 }

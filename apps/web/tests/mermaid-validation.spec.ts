@@ -9,12 +9,27 @@ import { MERMAID_CDN_URL, MERMAID_RUNTIME_VERSION } from "../src/lib/mermaid-run
 import { mermaidParserWorkerClient } from "../src/lib/courses/mermaid-parser-worker-client";
 import type { CourseBlock } from "../src/lib/courses/types";
 import packageJson from "../package.json";
+import { createExecutionBudget, isBudgetExhaustedError, runWithBudget } from "../src/lib/runtime/budget";
 
 afterAll(() => {
   mermaidParserWorkerClient.dispose();
 });
 
 describe("Mermaid persistence validation", () => {
+  it("reports running out of time as a budget stop, never as invalid syntax", async () => {
+    const block = { id: "b", type: "visual", engine: "mermaid", mermaidDefinition: "graph TD; A-->B" } as unknown as CourseBlock;
+    const budget = createExecutionBudget({ softMs: 500, hardMs: 500 });
+    try {
+      for (const check of [() => assertValidMermaidDefinition("graph TD; A-->B"), () => assertPersistableCourseBlock(block)]) {
+        const outcome = await runWithBudget(budget, check).then(() => null, (error: unknown) => error);
+        expect(outcome).not.toBeInstanceOf(InvalidMermaidDefinitionError);
+        expect(isBudgetExhaustedError(outcome)).toBe(true);
+      }
+    } finally {
+      budget.dispose();
+    }
+  });
+
   it("keeps the installed parser and browser runtime on the same version", () => {
     expect(packageJson.dependencies.mermaid).toContain(MERMAID_RUNTIME_VERSION);
     expect(MERMAID_CDN_URL).toContain(`mermaid@${MERMAID_RUNTIME_VERSION}/`);

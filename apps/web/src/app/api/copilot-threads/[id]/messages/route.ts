@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getOptionalAuthUser, requireConfiguredAuthUser } from "@/lib/auth/guard";
-import { listCopilotMessages, upsertCopilotMessage } from "@/lib/copilot/thread-repository";
+import { CopilotHistoryConflictError, listCopilotMessages, upsertCopilotMessage } from "@/lib/copilot/thread-repository";
 import { recordLearningEvent } from "@/lib/learning-events/store";
 import { verifyEventScope } from "@/lib/learning-events/scope";
 
@@ -29,7 +29,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
   const body = MessageSchema.parse(await request.json());
-  await upsertCopilotMessage(user.id, id, body);
+  try {
+    await upsertCopilotMessage(user.id, id, body);
+  } catch (error) {
+    if (error instanceof CopilotHistoryConflictError) return NextResponse.json({ error: error.message, code: "conflict" }, { status: 409 });
+    throw error;
+  }
   if (body.role === "user") {
     const scope = await verifyEventScope(user.id, body.courseId, body.lessonId);
     await recordLearningEvent({

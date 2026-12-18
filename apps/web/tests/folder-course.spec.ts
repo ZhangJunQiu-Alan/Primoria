@@ -31,7 +31,6 @@ const anchor = (id: string, topicId: string, conceptIds: string[], extra: Partia
   topicId,
   conceptIds,
   status: "planned",
-  hasBlocks: false,
   ...extra,
 });
 
@@ -53,18 +52,35 @@ describe("reconcileFolderLessons", () => {
     expect(plan.remove).toEqual([]);
   });
 
-  it("removes only planned, never-generated lessons whose concepts all left", () => {
+  it("removes every lesson not generated yet whose concepts all left, whatever its job is doing", () => {
     const plan = reconcileFolderLessons(
       [
         anchor("planned", "t_x", ["gone"]),
-        anchor("generated", "t_x", ["gone"], { status: "generated", hasBlocks: true }),
+        anchor("generated", "t_x", ["gone"], { status: "generated" }),
         anchor("generating", "t_x", ["gone"], { status: "generating" }),
         anchor("legacy", "t_x", []),
+        anchor("remediation", "t_l2", [], { status: "generating" }),
+        anchor("kept", "t_x", ["gone", "a"], { status: "generating" }),
       ],
       current,
     );
-    expect(plan.remove).toEqual(["planned"]);
-    expect(plan.reanchor).toEqual([]);
+    // A topic-anchored lesson (no concepts) goes with its topic.
+    expect(plan.remove).toEqual(["planned", "generating", "legacy"]);
+    expect(plan.reanchor).toEqual([{ id: "kept", topicId: "t_l1" }]);
+  });
+
+  it("on an empty graph (no lecture left) removes every lesson not generated yet", () => {
+    const empty = { ...current, topics: [], conceptEdges: [] };
+    const plan = reconcileFolderLessons(
+      [
+        anchor("planned", "t_l1", ["a"]),
+        anchor("generating", "t_l2", ["b"], { status: "generating" }),
+        anchor("generated", "t_l2", ["c"], { status: "generated" }),
+        anchor("remediation", "t_l1", [], { status: "generating" }),
+      ],
+      empty,
+    );
+    expect(plan.remove).toEqual(["planned", "generating", "remediation"]);
   });
 });
 

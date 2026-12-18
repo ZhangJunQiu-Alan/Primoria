@@ -1,7 +1,6 @@
 import { tool } from "@langchain/core/tools";
 import { readFileSync } from "fs";
-import { resolve, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
 import { WIDGET_STYLE_PROMPT } from "@primoria/contracts/visual-style";
 import {
   PlanVisualizationArgsSchema,
@@ -11,8 +10,7 @@ import {
 } from "@primoria/contracts/artifacts/schemas";
 import { WIDGET_DEPENDENCIES_BY_URL } from "@primoria/contracts/artifacts/widget-dependencies";
 import { normalizeWidgetHtml } from "../widget-html.mjs";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { resolveSkillsDir } from "../skills-dir.mjs";
 
 // plan_visualization and widgetRenderer are PASSIVE — they
 // just take the args the model produces and surface them as artifacts
@@ -48,7 +46,7 @@ export const planVisualizationTool = tool(
 
     if (subject && STEM_SUBJECTS.includes(subject)) {
       try {
-        const apiDocPath = resolve(__dirname, "../../skills/stem/", `${subject}-api.md`);
+        const apiDocPath = join(resolveSkillsDir(), "stem", `${subject}-api.md`);
         const apiDoc = readFileSync(apiDocPath, "utf-8");
         plan += `\n\n---\n## ${subject.toUpperCase()} Runtime API Reference\n${apiDoc}`;
       } catch {

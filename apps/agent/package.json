@@ -3,9 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./runtime/inline": {
+      "types": "./src/runtime/inline.d.mts",
+      "default": "./src/runtime/inline.mjs"
+    }
+  },
   "scripts": {
-    "dev": "if [ -f .env ]; then node --env-file=.env --watch src/server.mjs; else node --watch src/server.mjs; fi",
-    "start": "if [ -f .env ]; then node --env-file=.env src/server.mjs; else node src/server.mjs; fi",
     "db:migrate": "node src/runtime/migrate.mjs",
     "runs:admin": "node src/runtime/admin.mjs",
     "typecheck": "tsc --noEmit",
@@ -13,7 +17,6 @@
     "test:context-trim": "node tests/context-trim.unit.mjs",
     "test:agui-events": "node tests/agui-events.unit.mjs",
     "test:interactive-tool": "node tests/interactive-tool.unit.mjs",
-    "test:internal-auth": "node tests/internal-auth.unit.mjs",
     "test:interactive-routing-contract": "node tests/interactive-routing-contract.unit.mjs",
     "test:tutor-benchmark": "node tests/tutor-benchmark.unit.mjs",
     "test:database-pool": "node tests/database-pool.unit.mjs",
@@ -21,8 +24,9 @@
     "test:scripted-model": "node --test tests/scripted-openai-server.unit.mjs",
     "test:graph-e2e": "node tests/graph-invoke.e2e.mjs",
     "test:tutor-style-e2e": "node tests/tutor-style.e2e.mjs",
-    "test:runtime:db": "node tests/runtime-store.db.mjs && node tests/runtime-server.db.e2e.mjs",
-    "test": "pnpm test:course-store && pnpm test:context-trim && pnpm test:agui-events && pnpm test:interactive-tool && pnpm test:internal-auth && pnpm test:database-pool && pnpm test:interactive-routing-contract && pnpm test:tutor-benchmark && pnpm test:runtime-worker && pnpm test:scripted-model",
+    "test:runtime:db": "node tests/runtime-store.db.mjs && node tests/runtime-inline.db.e2e.mjs",
+    "test:snapshot-messages": "node tests/snapshot-messages.unit.mjs",
+    "test": "pnpm test:course-store && pnpm test:context-trim && pnpm test:agui-events && pnpm test:snapshot-messages && pnpm test:interactive-tool && pnpm test:database-pool && pnpm test:interactive-routing-contract && pnpm test:tutor-benchmark && pnpm test:runtime-worker && pnpm test:scripted-model",
     "eval:tutor:validate": "node scripts/run-tutor-benchmark.mjs --validate-only",
     "eval:tutor": "if [ -f .env ]; then set -a; . ./.env; set +a; fi; node scripts/run-tutor-benchmark.mjs",
     "eval:tutor:style": "if [ -f .env ]; then set -a; . ./.env; set +a; fi; node scripts/run-tutor-benchmark.mjs --dataset evals/tutor-style.v1.json",

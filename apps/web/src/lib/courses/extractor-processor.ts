@@ -1,10 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { copilotChatMessages, learningEvents } from "../db/schema";
-import { getCourse } from "./store";
-import { resolveCourseTopicGraph } from "./course-graph";
-import { ContextError, LeaseLostError } from "../ai/course-generation/generation-errors";
-import { listAllFactsForExtraction, applyFactPlan, planFactMutations } from "../learner-facts/store";
+import { loadLessonAnchor } from "./lesson-anchor";
+import { LeaseLostError } from "../ai/course-generation/generation-errors";
+import { listAllFactsForExtraction, applyFactPlan, lockOwnerFacts, planFactMutations } from "../learner-facts/store";
 import { distillFacts, type DistillEvent } from "../ai/extractor/distill";
 import { completeExtractorJob, completeExtractorJobTx, type ExtractorClaim } from "./extractor-jobs";
 
@@ -45,17 +44,7 @@ export async function processExtractorJob(claim: ExtractorClaim, deps: Extractor
   const { id: jobId, ownerId, courseId, lessonId } = claim.job;
   const fence = { jobId, workerId: claim.workerId, leaseToken: claim.leaseToken };
 
-  const course = await getCourse(courseId, ownerId);
-  if (!course) throw new ContextError(`course ${courseId} not found for owner`);
-  const lesson = course.lessons.find((entry) => entry.id === lessonId);
-  if (!lesson) throw new ContextError(`lesson ${lessonId} not found in course ${courseId}`);
-  const graphId = course.graphId;
-  const topicId = lesson.topicId;
-  if (!graphId || !topicId) throw new ContextError(`lesson ${lessonId} has no knowledge-graph anchor`);
-  const graph = await resolveCourseTopicGraph(graphId, ownerId);
-  if (!graph) throw new ContextError(`graph ${graphId} not found for course ${courseId}`);
-  const topic = graph.topics.find((entry) => entry.topicId === topicId);
-  if (!topic) throw new ContextError(`topic ${topicId} not found in graph ${graphId}`);
+  const { topic } = await loadLessonAnchor({ ownerId, courseId, lessonId });
 
   // ── Gather this lesson's window events ──────────────────────────────────────
   const rows = await getDb()
@@ -129,8 +118,9 @@ export async function processExtractorJob(claim: ExtractorClaim, deps: Extractor
   // inserting near-duplicate facts.
   const applied = await getDb().transaction(async (tx) => {
     if (!(await completeExtractorJobTx(tx, fence))) return null;
+    await lockOwnerFacts(tx, ownerId);
     const current = await listAllFactsForExtraction(ownerId, tx);
-    const plan = planFactMutations(current, ops);
+    const plan = planFactMutations(current, ops, existingFacts);
     await applyFactPlan(tx, ownerId, plan);
     return plan;
   });

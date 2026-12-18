@@ -143,7 +143,11 @@ describe("FolderDetail", () => {
   });
 
   it("uploads into this folder with the chosen role", async () => {
-    const fetchMock = vi.fn(async () => Response.json({ material: material("lm_9", "大纲", 3, { role: "reference" }) }, { status: 201 }));
+    const fetchMock = vi.fn(async (url: string) =>
+      url.startsWith("/api/uploads/")
+        ? Response.json({ ok: true })
+        : Response.json({ material: material("lm_9", "大纲", 3, { role: "reference" }) }, { status: 201 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     await mountDetail([]);
     await change(container.querySelector(".materials-upload-role select"), "reference");
@@ -152,9 +156,18 @@ describe("FolderDetail", () => {
     await act(async () => {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const form = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData;
-    expect(form.get("folderId")).toBe("mf_sec");
-    expect(form.get("role")).toBe("reference");
+    // The file goes up in parts first, then the material is created from them.
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0][0]).toMatch(/^\/api\/uploads\/[A-Za-z0-9_-]{16,64}\/parts\/0$/);
+    expect(calls[0][1].method).toBe("PUT");
+    const create = calls.find(([url]) => url === "/api/materials")!;
+    expect(JSON.parse(create[1].body as string)).toEqual({
+      upload: { uploadId: expect.any(String), partCount: 1 },
+      fileName: "大纲.pdf",
+      mimeType: "application/pdf",
+      folderId: "mf_sec",
+      role: "reference",
+    });
     expect(titles()).toEqual(["大纲"]);
   });
 

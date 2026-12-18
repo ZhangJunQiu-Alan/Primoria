@@ -85,6 +85,8 @@ export async function sendTencentSesTemplateEmail(input: TencentSesTemplateEmail
     method: "POST",
     headers,
     body: payload,
+    // The reset request waits on this call; never let a hung provider hold it.
+    signal: AbortSignal.timeout(10_000),
   });
   const json = (await response.json().catch(() => ({}))) as TencentSesResponse;
   const apiError = json.Response?.Error;

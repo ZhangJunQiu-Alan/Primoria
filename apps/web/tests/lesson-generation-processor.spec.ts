@@ -222,3 +222,119 @@ describe("lesson generation planner repair", () => {
     expect(state.published).toBeNull();
   });
 });
+
+describe("lesson generation grounding", () => {
+  const grounded = (groundingKey: string) => ({ ...ctx, groundingKey });
+  const run = async (store: LessonJobStore, groundingKey: string) => {
+    const planner: string[] = [];
+    let writes = 0;
+    await processLessonGenerationJob(claim, {
+      ...options(store, async () => {
+        planner.push("plan");
+        return fixedIr;
+      }),
+      loadContext: async () => grounded(groundingKey),
+      writerInvoke: async ({ batch }: { batch: { jobs: { order: number; type: string; conceptIds?: string[] }[] } }) => {
+        writes += 1;
+        return batch.jobs.map((job) => contentFor(job));
+      },
+    });
+    return { planned: planner.length, writes };
+  };
+
+  it("reuses checkpoints written from the same grounding", async () => {
+    const first = makeStore();
+    await run(first.store, "g1");
+    expect(first.state.checkpoints.every((cp) => cp.versions.grounding === "g1")).toBe(true);
+    const again = makeStore(first.state.checkpoints);
+    const { planned, writes } = await run(again.store, "g1");
+    expect(planned).toBe(0);
+    expect(writes).toBe(0);
+    expect(again.state.deletedPlan).toBe(false);
+    expect(again.state.published).not.toBeNull();
+  });
+
+  it("writes again from scratch, clearing the preview, when the grounding changed", async () => {
+    const first = makeStore();
+    const firstRun = await run(first.store, "g1");
+    const legacy = first.state.checkpoints.map((cp) => ({ ...cp, versions: CURRENT_CHECKPOINT_VERSIONS }));
+    for (const seed of [first.state.checkpoints, legacy]) {
+      const again = makeStore(seed);
+      const { planned, writes } = await run(again.store, "g2");
+      expect(planned).toBe(1);
+      expect(writes).toBe(firstRun.writes);
+      expect(again.state.deletedPlan).toBe(true);
+      expect(again.state.partials[0]).toEqual([]);
+      expect(again.state.checkpoints.every((cp) => cp.versions.grounding === "g2")).toBe(true);
+      expect(again.state.published).not.toBeNull();
+    }
+  });
+
+  it("yields without publishing when the grounding changed before publication", async () => {
+    const { store, state } = makeStore();
+    store.publish = async () => ({ ok: false, reason: "grounding_changed" as const });
+    const { LessonGroundingChangedError } = await import("../src/lib/courses/lesson-generation-processor");
+    const { isBudgetExhaustedError } = await import("../src/lib/runtime/budget");
+    const error = await run(store, "g1").then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LessonGroundingChangedError);
+    expect(isBudgetExhaustedError(error)).toBe(true);
+    expect(state.published).toBeNull();
+  });
+
+  it("yields, spending no attempt, when a batch fails after a preview was refused for changed sources", async () => {
+    const { store, state } = makeStore();
+    store.publishPartial = async () => ({ ok: false, reason: "grounding_changed" as const });
+    const { LessonGroundingChangedError } = await import("../src/lib/courses/lesson-generation-processor");
+    const { isBudgetExhaustedError } = await import("../src/lib/runtime/budget");
+    const error = await processLessonGenerationJob(claim, {
+      ...options(store, async () => fixedIr),
+      loadContext: async () => grounded("g1"),
+      writerInvoke: async ({ batch }: { batch: { jobs: { order: number; type: string; conceptIds?: string[] }[] } }) => {
+        // The first batch lands (its preview is refused); the others then fail.
+        if (batch.jobs.some((job) => job.order === 1)) return batch.jobs.map((job) => contentFor(job));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        throw new Error("writer unavailable");
+      },
+    }).then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LessonGroundingChangedError);
+    expect(isBudgetExhaustedError(error)).toBe(true);
+    expect(state.published).toBeNull();
+  });
+
+  it("reports a lease lost by one batch even after another batch failed first", async () => {
+    const { store, state } = makeStore();
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    store.upsertCheckpoint = async (_fence, checkpoint) => {
+      if (checkpoint.kind === "plan") return true;
+      await sleep(250);
+      return false;
+    };
+    const { LeaseLostError } = await import("../src/lib/ai/course-generation/generation-errors");
+    let writerFailures = 0;
+    const error = await processLessonGenerationJob(claim, {
+      ...options(store, async () => fixedIr),
+      loadContext: async () => grounded("g1"),
+      writerInvoke: async ({ batch }: { batch: { jobs: { order: number; type: string; conceptIds?: string[] }[] } }) => {
+        // The others reach their (fenced) checkpoint write; this one then fails.
+        if (batch.jobs.some((job) => job.order === 1)) {
+          writerFailures += 1;
+          await sleep(10);
+          throw new Error("writer unavailable");
+        }
+        return batch.jobs.map((job) => contentFor(job));
+      },
+    }).then(() => null, (caught: unknown) => caught);
+    expect(writerFailures).toBeGreaterThan(0);
+    expect(error).toBeInstanceOf(LeaseLostError);
+    expect(state.published).toBeNull();
+  });
+
+  it("yields without publishing once a preview is refused for changed sources", async () => {
+    const { store, state } = makeStore();
+    store.publishPartial = async () => ({ ok: false, reason: "grounding_changed" as const });
+    const { LessonGroundingChangedError } = await import("../src/lib/courses/lesson-generation-processor");
+    const error = await run(store, "g1").then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LessonGroundingChangedError);
+    expect(state.published).toBeNull();
+  });
+});

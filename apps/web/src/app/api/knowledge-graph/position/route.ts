@@ -10,9 +10,12 @@ import { listActiveFacts } from "@/lib/learner-facts/store";
 import { curriculumContextFromProfile } from "@/lib/learner-profile/education-context";
 import { getLearnerProfile } from "@/lib/learner-profile/store";
 import { recordLearningEvent } from "@/lib/learning-events/store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   query: z.string().min(1),
@@ -23,7 +26,7 @@ const RequestSchema = z.object({
   language: z.string().min(1).optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -63,3 +66,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: safe.message, code: safe.code }, { status: safe.status });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

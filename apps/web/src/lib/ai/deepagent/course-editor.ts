@@ -9,6 +9,7 @@ import { generateBlock, type GeneratableBlockType } from "./course-generator";
 import { PhysicsSceneZodSchema } from "@/lib/ai/visual-schemas";
 import { assertPersistableCourseBlock } from "@/lib/courses/mermaid-validation";
 import { CourseEditRejectedError, CourseResourceNotFoundError } from "@/lib/courses/errors";
+import { isBudgetStop, withBudgetSignal } from "@/lib/runtime/budget";
 
 const TextEdit = z.object({
   type: z.literal("text"),
@@ -212,8 +213,10 @@ export async function addBlock(
     settings,
   );
   await assertPersistableCourseBlock(block);
-  const atIndex = resolveInsertIndex(course, input.afterBlockId);
-  const updatedCourse = await insertBlock(input.courseId, block, atIndex, ownerId);
+  // The anchor is resolved when the insert applies (lessons may have been
+  // written meanwhile); one that is not in the course now appends instead.
+  const afterBlockId = input.afterBlockId && courseBlocks(course).some((b) => b.id === input.afterBlockId) ? input.afterBlockId : undefined;
+  const updatedCourse = await insertBlock(input.courseId, block, afterBlockId, ownerId);
   if (!updatedCourse) throw new Error("Insert failed");
 
   await recordCourseEditEvent({
@@ -329,12 +332,6 @@ export async function moveCourseBlock(
   return { course: updatedCourse };
 }
 
-function resolveInsertIndex(course: Course, afterBlockId?: string): number | undefined {
-  if (!afterBlockId) return undefined; // append
-  const idx = courseBlocks(course).findIndex((b) => b.id === afterBlockId);
-  return idx === -1 ? undefined : idx + 1;
-}
-
 function lessonIdForBlock(course: Course, blockId: string): string | null {
   return course.lessons.find((lesson) => lesson.blocks?.some((block) => block.id === blockId))?.id ?? null;
 }
@@ -370,6 +367,9 @@ async function invokeBlockEdit(
   block: CourseBlock,
   userPrompt: string,
 ): Promise<unknown> {
+  // Both attempts share the invocation's budget: the fallback gets what the
+  // structured call left, never a fresh timeout.
+  const signal = withBudgetSignal();
   try {
     const structured = model.withStructuredOutput(schema, { name: "block_edit" });
     return await structured.invoke(
@@ -377,9 +377,10 @@ async function invokeBlockEdit(
         { role: "system", content: EDITOR_SYSTEM_PROMPT },
         { role: "user", content: userPrompt },
       ],
-      { callbacks: [] },
+      { callbacks: [], signal },
     );
   } catch (error) {
+    if (isBudgetStop(error) || signal?.aborted) throw error;
     console.warn("[course-editor] structured output failed, falling back to JSON prompt", error);
   }
 
@@ -396,7 +397,7 @@ No markdown fences. No prose outside JSON.`,
       },
       { role: "user", content: userPrompt },
     ],
-    { callbacks: [] },
+    { callbacks: [], signal },
   );
 
   return parseJsonObject(messageContentToString(result.content));

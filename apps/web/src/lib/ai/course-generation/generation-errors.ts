@@ -1,3 +1,5 @@
+import { isBudgetExhaustedError } from "../../runtime/budget";
+
 // Classified errors for the lesson generation pipeline. The category drives the
 // retry strategy (doc §11.2): transport/JSON errors retry the task, coverage
 // errors trigger targeted regeneration, semantic-missing fails the block.
@@ -12,7 +14,9 @@ export type GenerationErrorCategory =
   | "validation"
   | "provider"
   | "lease_lost"
-  | "persistence";
+  | "persistence"
+  /** The job used up its serverless time slices without finishing. */
+  | "budget";
 
 export class GenerationError extends Error {
   readonly category: GenerationErrorCategory;
@@ -127,6 +131,7 @@ const PROVIDER_PATTERN = /fetch failed|socket|econn|closed|timeout|timed out|net
  * errors are treated as retryable provider failures; everything else is a
  * non-retryable bug surfaced to the user. */
 export function classifyGenerationError(error: unknown): { category: GenerationErrorCategory; retryable: boolean } {
+  if (isBudgetExhaustedError(error)) return { category: "budget", retryable: true };
   if (error instanceof GenerationError) {
     return { category: error.category, retryable: RETRYABLE.has(error.category) };
   }

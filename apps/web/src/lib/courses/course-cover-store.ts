@@ -1,4 +1,4 @@
-import { after } from "next/server";
+import { runAfterResponse } from "@/lib/runtime/background";
 import { generateGeminiImageFromPrompt } from "@/lib/ai/media/gemini-image";
 import { dbMediaAssetStore, storeGeneratedImage, type GeneratedImage, type MediaAssetStore } from "@/lib/ai/media/media-assets";
 import type { MediaObjectStore } from "@/lib/ai/media/media-storage";
@@ -48,14 +48,9 @@ export async function ensureCourseCover(courseId: string, ownerId: string, deps:
   }
 }
 
-/** Runs after the creating request responds. Outside a request scope (workers)
- * the promise simply runs on in the long-lived process. */
+/** Runs after the creating request (or job) responds, inside a time budget.
+ * Outside a request scope (scripts) it runs detached. */
 export function scheduleCourseCover(course: Pick<Course, "id" | "title" | "graphId" | "scopeKey">, ownerId: string) {
   if (!courseCoversEnabled() || !courseCoverCacheKey(course)) return;
-  const run = () => ensureCourseCover(course.id, ownerId);
-  try {
-    after(run);
-  } catch {
-    void run();
-  }
+  runAfterResponse("courses.cover", () => ensureCourseCover(course.id, ownerId), { outsideRequest: "run" });
 }

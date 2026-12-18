@@ -1,5 +1,6 @@
 import { buildImagePrompt, type ImageBrief } from "./image-brief";
 import type { GeneratedImage } from "./media-assets";
+import { clampTimeoutToBudget, withBudgetSignal } from "../../runtime/budget";
 
 // Direct REST against Google's Generative Language API — no SDK dependency.
 // Response contract verified against a real call (see project memory): the image
@@ -7,6 +8,7 @@ import type { GeneratedImage } from "./media-assets";
 // than one element in an unspecified order, so we .find the inlineData part
 // rather than assuming parts[0]. Default output mime is image/jpeg.
 const DEFAULT_MODEL = "gemini-3.1-flash-lite-image";
+const DEFAULT_TIMEOUT_MS = 90_000;
 
 function endpoint(model: string): string {
   return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
@@ -18,6 +20,8 @@ export type GeminiImageOptions = {
   /** Injectable for tests — defaults to global fetch. Tests must pass a mock; we
    * never hit the real API in unit tests. */
   fetchImpl?: typeof fetch;
+  /** Whole-request deadline; clamped to the active execution budget. */
+  timeoutMs?: number;
 };
 
 export function resolveGeminiConfig(opts: GeminiImageOptions = {}): { apiKey: string; model: string } {
@@ -74,9 +78,11 @@ export async function generateGeminiImage(brief: ImageBrief, opts: GeminiImageOp
 export async function generateGeminiImageFromPrompt(prompt: string, opts: GeminiImageOptions = {}): Promise<GeneratedImage> {
   const { apiKey, model } = resolveGeminiConfig(opts);
   const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = clampTimeoutToBudget(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
   const res = await fetchImpl(endpoint(model), {
     method: "POST",
+    signal: withBudgetSignal(AbortSignal.timeout(timeoutMs)),
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [{ role: "user", parts: [{ text: prompt }] }],

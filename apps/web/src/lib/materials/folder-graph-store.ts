@@ -2,7 +2,6 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { getDb, type DbOrTx } from "../db/client";
 import {
-  courses,
   learningMaterials,
   materialFolders,
   materialSubgraphs,
@@ -11,6 +10,7 @@ import {
   type MaterialFolderRow,
 } from "../db/schema";
 import { reconcileFolderCourses } from "./folder-course-reconcile";
+import { getMaterialGraph } from "./material-graph-store";
 import { assembleFolderGraph, folderGraphId, type AssembledFolderGraph, type AssemblyLecture, type LectureSubgraph } from "./folder-graph";
 
 // Persistence around the pure folder-graph assembly. The assembled graph lives
@@ -68,10 +68,11 @@ export function majorityLanguage(materials: LearningMaterialRow[]): "zh" | "en" 
   return all > 0 && zh * 2 >= all ? "zh" : "en";
 }
 
-/** Re-assemble and persist a subject folder's graph, then re-anchor the
- * lessons of courses built on it. A folder with no ready lecture keeps no
- * graph — unless a course already runs on it, in which case the last graph
- * stays so the course's lessons keep resolving. */
+/** Re-assemble and persist a subject folder's graph, then reconcile the
+ * courses built on it. A folder with no ready lecture can teach nothing new:
+ * its courses lose every lesson not generated yet, a course left with nothing
+ * is removed, and the last graph stays only while a course with generated
+ * lessons still resolves through it. */
 export async function rebuildFolderGraph(ownerId: string, folderId: string, db: DbOrTx = getDb()): Promise<AssembledFolderGraph | null> {
   const state = await loadFolderLectures(ownerId, folderId, db);
   if (!state || state.folder.kind !== "subject") return null;
@@ -79,17 +80,19 @@ export async function rebuildFolderGraph(ownerId: string, folderId: string, db: 
   const assembled = assembleState(state);
 
   if (assembled.graph.topics.length === 0) {
-    const [inUse] = await db
-      .select({ id: courses.id })
-      .from(courses)
-      .where(and(eq(courses.ownerId, ownerId), eq(courses.graphId, graphId)))
-      .limit(1);
-    if (!inUse) {
-      await db.delete(materialTopicGraphs).where(and(eq(materialTopicGraphs.ownerId, ownerId), eq(materialTopicGraphs.graphId, graphId)));
+    const { remaining } = await reconcileFolderCourses(db, ownerId, { ...assembled.graph, graphId, topics: [], conceptEdges: [] });
+    const where = and(eq(materialTopicGraphs.ownerId, ownerId), eq(materialTopicGraphs.graphId, graphId));
+    if (remaining.length === 0) {
+      await db.delete(materialTopicGraphs).where(where);
+    } else {
+      // Kept only so generated lessons resolve: with no lecture behind it, it
+      // is not teachable (see folder-graph-teachable.ts).
+      await db.update(materialTopicGraphs).set({ materialIds: [], updatedAt: new Date() }).where(where);
     }
     return null;
   }
 
+  const previous = await getMaterialGraph(graphId, ownerId, db);
   const lectureIds = assemblyLectures(state).map((lecture) => lecture.materialId);
   const referenceIds = state.materials.filter((material) => material.role === "reference").map((material) => material.id);
   const values = {
@@ -105,6 +108,9 @@ export async function rebuildFolderGraph(ownerId: string, folderId: string, db: 
     .insert(materialTopicGraphs)
     .values({ graphId, ownerId, ...values, createdAt: new Date() })
     .onConflictDoUpdate({ target: materialTopicGraphs.graphId, set: values });
-  await reconcileFolderCourses(db, ownerId, assembled.graph);
+  await reconcileFolderCourses(db, ownerId, assembled.graph, {
+    previous,
+    current: { graph: assembled.graph, conceptSources: assembled.conceptSources },
+  });
   return assembled;
 }

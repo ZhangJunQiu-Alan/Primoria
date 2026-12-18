@@ -1,4 +1,5 @@
 import type { CourseBlock } from "@/lib/courses/types";
+import { currentBudget, isBudgetStop } from "../../runtime/budget";
 import type { TutorProviderSettings } from "../types";
 import { languageDirective, type CourseContext } from "../deepagent/course-kg-context";
 import { knowledgeBackgroundDirective } from "../../learner-profile/types";
@@ -258,6 +259,10 @@ async function generateBatch(
       const raw = await invoke({ batch, system, user, repairHint });
       byOrder = indexByOrder(raw, orders);
     } catch (shapeError) {
+      // A budget stop is not a malformed answer: give up this slice at once.
+      // Same when the work was stopped on purpose (cancelled, or a sibling
+      // batch failed): a repair call would fail the same way.
+      if (isBudgetStop(shapeError) || currentBudget()?.signal.aborted) throw shapeError;
       lastError = shapeError;
       repairHint = `Your previous output could not be parsed: ${(shapeError as Error).message}. Return ONE JSON array — exactly one object per block, each including its numeric "order" and the fields listed for that block. No prose, no code fences, no wrapper object.`;
       continue;
@@ -288,6 +293,8 @@ async function generateBatch(
         }
         blocks.push({ order: job.order, block });
       } catch (compileError) {
+        // Out of time is not a block problem: no repair round for it.
+        if (isBudgetStop(compileError)) throw compileError;
         firstFailure ??= compileError;
         failures.push(`block ${job.order} (${job.type}): ${(compileError as Error).message}`);
       }

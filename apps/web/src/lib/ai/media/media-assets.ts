@@ -91,6 +91,9 @@ export type ResolveImageInput = {
   provider?: string;
   /** null → globally reusable asset; otherwise owner-scoped. */
   ownerId: string | null;
+  /** With ownerId: the sources the picture was drawn from (a material
+   * lesson's grounding key), so it is reused only while they stay the same. */
+  cacheScope?: string | null;
   /** Called only on a cache miss. */
   generate: () => Promise<GeneratedImage>;
   /** Where new bytes go; defaults to the configured Supabase Storage bucket, and
@@ -119,10 +122,13 @@ function storedImageKind(row: MediaAssetRow, fallback: ImageKind): ImageKind {
 
 /** Cache key of the asset row. Global assets use the brief key; an
  * owner-scoped asset is namespaced by its owner so a private picture can never
- * satisfy another learner's (or the global pool's) cache lookup. */
-export function mediaAssetCacheKey(brief: ImageBrief, ownerId: string | null): string {
+ * satisfy another learner's (or the global pool's) cache lookup, and by its
+ * sources (cacheScope) when given, so a picture drawn from a deleted lecture
+ * is not reused once the lesson's sources changed. */
+export function mediaAssetCacheKey(brief: ImageBrief, ownerId: string | null, cacheScope?: string | null): string {
   const key = imageCacheKey(brief);
-  return ownerId ? `owner:${ownerId}:${key}` : key;
+  if (!ownerId) return key;
+  return cacheScope ? `owner:${ownerId}:src:${cacheScope}:${key}` : `owner:${ownerId}:${key}`;
 }
 
 /** Reuse-or-generate: identical briefs (by cacheKey) return the same asset and
@@ -131,7 +137,7 @@ export async function resolveImageAsset(
   input: ResolveImageInput,
   store: MediaAssetStore = dbMediaAssetStore,
 ): Promise<ResolvedImageAsset> {
-  const cacheKey = mediaAssetCacheKey(input.brief, input.ownerId);
+  const cacheKey = mediaAssetCacheKey(input.brief, input.ownerId, input.cacheScope);
   const cached = await store.findByCacheKey(cacheKey);
   if (cached) {
     return {

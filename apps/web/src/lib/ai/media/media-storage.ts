@@ -4,6 +4,8 @@
 // /api/media/assets/[assetId]. Plain REST (no Supabase SDK). When Storage is not
 // configured (local dev, isolated test databases) bytes stay in Postgres.
 
+import { budgetedTimeoutSignal } from "../../runtime/budget";
+
 export const DEFAULT_MEDIA_BUCKET = "lesson-media";
 
 /** Object store boundary. Injectable so the resolve/serve flows can be tested
@@ -69,14 +71,16 @@ function supabaseObjectStore(config: StorageConfig, fetchImpl: typeof fetch = fe
           "x-upsert": "true",
         },
         body: bytes,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        // Never outlives the job or request budget it runs under.
+        signal: budgetedTimeoutSignal(TIMEOUT_MS),
       });
       if (!response.ok) throw await storageError("upload", response);
     },
     async get(path) {
       const response = await fetchImpl(objectUrl(config, path), {
         headers: storageHeaders(config.key),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        // Never outlives the job or request budget it runs under.
+        signal: budgetedTimeoutSignal(TIMEOUT_MS),
       });
       if (!response.ok) throw await storageError("download", response);
       return new Uint8Array(await response.arrayBuffer());

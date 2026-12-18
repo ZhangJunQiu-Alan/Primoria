@@ -114,3 +114,20 @@ export function finish(name: string): void {
   }
   process.stdout.write(`[${name}] ALL CHECKS PASSED\n`);
 }
+
+/** Wait until the database clock (not this process's) is past a job's lease.
+ * Lease-lapse tests compare the two, and the database may run in a VM whose
+ * clock lags the host's under load. */
+export async function waitPastLease(
+  sql: Sql,
+  table: "lesson_generation_jobs" | "material_kg_jobs" | "learning_progress_jobs" | "extractor_jobs" | "profile_fact_intake_jobs",
+  jobId: string,
+): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const [row] = await sql`select lease_expires_at < clock_timestamp() as past from ${sql(table)} where id = ${jobId}`;
+    if (row?.past === true) return;
+    if (Date.now() > deadline) throw new Error(`lease of ${jobId} never lapsed by the database clock`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}

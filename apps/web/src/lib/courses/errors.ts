@@ -15,3 +15,17 @@ export class CourseEditRejectedError extends Error {
     this.name = "CourseEditRejectedError";
   }
 }
+
+/** The edit cannot apply to the course as it is now: the lesson is still
+ * being written (its blocks would be replaced when it is published), or the
+ * block it was placed after is gone. */
+export class CourseEditConflictError extends Error {
+  readonly code = "course_edit_conflict";
+
+  constructor(readonly reason: "lesson_generating" | "anchor_removed") {
+    super(reason === "lesson_generating"
+      ? "This lesson is still being written. Edit it once it is finished."
+      : "The block this was going after was removed. Please retry.");
+    this.name = "CourseEditConflictError";
+  }
+}

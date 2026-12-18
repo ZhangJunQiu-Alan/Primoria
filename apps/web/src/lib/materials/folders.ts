@@ -13,7 +13,9 @@ import {
 } from "../db/schema";
 import { folderGraphId } from "./folder-graph";
 import { rebuildFolderGraph } from "./folder-graph-store";
-import { enqueueLectureKgJob } from "./lecture-kg-jobs";
+import { folderGraphTeachable } from "./folder-graph-teachable";
+import { enqueueLectureKgJob, lockFolderGraphs, MaterialMovedError, retryOnMaterialMoved } from "./lecture-kg-jobs";
+import { getMaterialGraph } from "./material-graph-store";
 import { insertionPosition } from "./ordering";
 import { toMaterialSummary } from "./store";
 import { MAX_FOLDER_NAME_CHARS, type FolderKind, type FolderSummary, type MaterialRole, type MaterialSummary } from "./types";
@@ -114,13 +116,16 @@ export async function renameFolder(ownerId: string, folderId: string, name: unkn
   if (!folder) return null;
   if (folder.kind === "unsorted") throw new FolderInputError("unsorted_locked", "The Unsorted folder cannot be renamed.");
   try {
-    const [row] = await getDb()
-      .update(materialFolders)
-      .set({ name: value, updatedAt: new Date() })
-      .where(and(eq(materialFolders.ownerId, ownerId), eq(materialFolders.id, folderId)))
-      .returning();
-    if (row) await rebuildFolderGraph(ownerId, folderId);
-    return row ?? null;
+    return await getDb().transaction(async (tx) => {
+      await lockFolderGraphs(tx, [folderId]);
+      const [row] = await tx
+        .update(materialFolders)
+        .set({ name: value, updatedAt: new Date() })
+        .where(and(eq(materialFolders.ownerId, ownerId), eq(materialFolders.id, folderId)))
+        .returning();
+      if (row) await rebuildFolderGraph(ownerId, folderId, tx);
+      return row ?? null;
+    });
   } catch (error) {
     if (isUniqueViolation(error, NAME_CONSTRAINT)) throw new FolderInputError("duplicate_name", "A folder with this name already exists.");
     throw error;
@@ -139,9 +144,17 @@ export async function listFolderMaterials(ownerId: string, folderId: string, db:
 /** Delete a subject folder; its files move to the end of the unsorted inbox. */
 export async function deleteFolder(ownerId: string, folderId: string): Promise<boolean> {
   return getDb().transaction(async (tx) => {
+    await lockFolderGraphs(tx, [folderId]);
     const folder = await getFolder(ownerId, folderId, tx);
     if (!folder) return false;
     if (folder.kind === "unsorted") throw new FolderInputError("unsorted_locked", "The Unsorted folder cannot be deleted.");
+    const graphId = folderGraphId(folderId);
+    // A graph that teaches nothing any more (one the previous runtime kept
+    // after the last lecture went) is retired before it is detached, while
+    // the folder can still tell: its courses lose the lessons not generated
+    // yet and its file list is emptied, as when the last lecture goes now.
+    const kept = await getMaterialGraph(graphId, ownerId, tx);
+    if (kept && !(await folderGraphTeachable(tx, kept))) await rebuildFolderGraph(ownerId, folderId, tx);
     const inbox = await ensureUnsortedFolder(ownerId, tx);
     const [moving, inboxFiles] = await Promise.all([
       listFolderMaterials(ownerId, folderId, tx),
@@ -156,8 +169,9 @@ export async function deleteFolder(ownerId: string, folderId: string): Promise<b
       next += 1;
     }
     // Lecture subgraphs and KG jobs cascade with the folder. The folder graph
-    // goes too unless a course runs on it (then it stays, detached).
-    const graphId = folderGraphId(folderId);
+    // goes too unless a course runs on it (then it stays, detached: a
+    // snapshot its courses keep generating from, whose files cannot be
+    // deleted while they do — see deleteMaterial).
     const [inUse] = await tx
       .select({ id: courses.id })
       .from(courses)
@@ -174,6 +188,7 @@ export async function deleteFolder(ownerId: string, folderId: string): Promise<b
 /** Replace a folder's order with `materialIds` (exactly the folder's files). */
 export async function reorderFolder(ownerId: string, folderId: string, materialIds: string[]): Promise<MaterialSummary[] | null> {
   return getDb().transaction(async (tx) => {
+    await lockFolderGraphs(tx, [folderId]);
     const folder = await getFolder(ownerId, folderId, tx);
     if (!folder) return null;
     const current = await listFolderMaterials(ownerId, folderId, tx);
@@ -200,13 +215,22 @@ export async function updateMaterialPlacement(
   materialId: string,
   patch: { folderId?: string; role?: MaterialRole },
 ): Promise<MaterialSummary | null> {
-  return getDb().transaction(async (tx) => {
+  return retryOnMaterialMoved(() => getDb().transaction(async (tx) => {
+    // Both folders' graph locks first (sorted), then the material.
+    const [peek] = await tx
+      .select({ folderId: learningMaterials.folderId })
+      .from(learningMaterials)
+      .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.id, materialId)));
+    if (!peek) return null;
+    await lockFolderGraphs(tx, [peek.folderId, patch.folderId]);
     const [material] = await tx
       .select()
       .from(learningMaterials)
       .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.id, materialId)))
+      .for("update")
       .limit(1);
     if (!material) return null;
+    if (material.folderId !== peek.folderId) throw new MaterialMovedError();
     const set: Partial<typeof learningMaterials.$inferInsert> = { updatedAt: new Date() };
     const role = patch.role ?? (material.role as MaterialRole);
     if (patch.role) set.role = patch.role;
@@ -257,7 +281,7 @@ export async function updateMaterialPlacement(
     if (moving && target) await rebuildFolderGraph(ownerId, target.id, tx);
     const [fresh] = await tx.select().from(learningMaterials).where(eq(learningMaterials.id, materialId)).limit(1);
     return toMaterialSummary(fresh ?? row);
-  });
+  }));
 }
 
 /** Re-queue a failed lecture KG; null when the file is not a failed lecture
@@ -268,6 +292,7 @@ export async function retryLectureKg(ownerId: string, materialId: string): Promi
       .select()
       .from(learningMaterials)
       .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.id, materialId)))
+      .for("update")
       .limit(1);
     if (!material || material.role !== "lecture" || material.kgStatus !== "failed") return null;
     const folder = await getFolder(ownerId, material.folderId, tx);

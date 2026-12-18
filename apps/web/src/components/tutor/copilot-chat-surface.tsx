@@ -31,6 +31,7 @@ import { formatMessage } from "@/lib/i18n/format";
 import { useI18n, useT } from "@/lib/i18n/client";
 import { HomeSummarySection, useHomeSummary } from "./home-summary";
 import { completedInteractiveToolIds, interactiveHistoryMetadata, restoreInteractiveHistory } from "@/lib/interactive/chat-history";
+import { uploadChatAttachment } from "@/lib/chat-attachments/client";
 import {
   ensureThreadSummary,
   hydrateThreadMessagesFromServer,
@@ -61,6 +62,11 @@ const PrimoriaComposerContext = createContext<React.ReactNode>(null);
 // attributed to the lesson the learner is in (module-level message components
 // cannot receive surface props directly).
 const PrimoriaChatScopeContext = createContext<{ courseId?: string | null; lessonId?: string | null }>({});
+/** True while a thread known to have history waits for the chat to receive
+ * it: CopilotKit clears the restored messages when it connects and the server
+ * replays them, so the empty state in between must not flash a welcome. */
+const PrimoriaHistoryPendingContext = createContext(false);
+const HISTORY_PENDING_MAX_MS = 5_000;
 
 function AssistantFeedbackBar({ messageId }: { messageId: string }) {
   const { courseId, lessonId } = useContext(PrimoriaChatScopeContext);
@@ -358,6 +364,9 @@ function PrimoriaChatLayout({
     element.scrollTop = element.scrollHeight;
   }, [scrollKey, isRunning]);
 
+  const historyPending = useContext(PrimoriaHistoryPendingContext);
+  if (messages.length === 0 && historyPending) return <CopilotRestorePanel />;
+
   const showWelcome = messages.length === 0 && welcomeScreen !== false;
   const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
 
@@ -613,6 +622,13 @@ export function PrimoriaCopilotChatSurface({
     done: false,
   }));
   const restoredThreadRef = useRef<string | null>(null);
+  const [historyPendingThread, setHistoryPendingThread] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!historyPendingThread) return;
+    const timer = setTimeout(() => setHistoryPendingThread(null), HISTORY_PENDING_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [historyPendingThread]);
 
   useEffect(() => {
     const resolvedThreadId = threadId;
@@ -639,6 +655,7 @@ export function PrimoriaCopilotChatSurface({
 
         agent.setMessages(messages as any);
         (agent as any).setState?.({});
+        setHistoryPendingThread(messages.length > 0 ? resolvedThreadId : null);
       } catch (error) {
         if (!cancelled) {
           setAttachmentError(error instanceof Error ? error.message : "Could not restore the previous conversation. Starting a fresh chat.");
@@ -663,6 +680,7 @@ export function PrimoriaCopilotChatSurface({
 
   return (
     <PrimoriaChatScopeContext.Provider value={{ courseId, lessonId }}>
+    <PrimoriaHistoryPendingContext.Provider value={historyPendingThread === threadId}>
     <div className={className}>
       <CopilotThreadHistoryRecorder key={`history-${threadId}`} threadId={threadId} title={title} courseId={courseId} lessonId={lessonId} />
       {attachmentError ? <p className="attachment-error copilot-attachment-error">{attachmentError}</p> : null}
@@ -677,19 +695,13 @@ export function PrimoriaCopilotChatSurface({
             maxSize: MAX_COPILOT_ATTACHMENT_BYTES,
             onUpload: async (file) => {
               setAttachmentError("");
-              const value = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => {
-                  const result = String(reader.result ?? "");
-                  resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result);
-                };
-                reader.onerror = () => reject(reader.error ?? new Error("File read failed"));
-                reader.readAsDataURL(file);
-              });
+              // Upload once and send a reference: the bytes never ride along
+              // with later turns, and no request exceeds the function body limit.
+              const { url, mimeType } = await uploadChatAttachment(file);
               return {
-                type: "data",
-                value,
-                mimeType: file.type,
+                type: "url",
+                value: url,
+                mimeType,
               };
             },
             onUploadFailed: ({ message }) => setAttachmentError(message),
@@ -707,6 +719,7 @@ export function PrimoriaCopilotChatSurface({
         />
       </PrimoriaComposerContext.Provider>
     </div>
+    </PrimoriaHistoryPendingContext.Provider>
     </PrimoriaChatScopeContext.Provider>
   );
 }

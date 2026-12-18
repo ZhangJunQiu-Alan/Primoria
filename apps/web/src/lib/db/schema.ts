@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, check, customType, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
@@ -349,6 +349,10 @@ export const lessonGenerationJobs = pgTable(
     stage: text("stage").notNull().default("queued"),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(2),
+    // Time-budget slices this job has yielded (serverless executor). A yield
+    // returns the job to the queue without consuming an attempt; the count caps
+    // how many slices one generation may take.
+    sliceCount: integer("slice_count").notNull().default(0),
     progressCompleted: integer("progress_completed").notNull().default(0),
     progressTotal: integer("progress_total").notNull().default(0),
     leaseOwner: text("lease_owner"),
@@ -397,6 +401,9 @@ export const lessonGenerationCheckpoints = pgTable(
     irVersion: integer("ir_version").notNull(),
     promptVersion: text("prompt_version").notNull(),
     compilerVersion: text("compiler_version").notNull(),
+    // The lesson's grounding when written (courses/lesson-grounding.ts); null
+    // on rows written before it was recorded, which are not reused.
+    grounding: text("grounding"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -558,6 +565,10 @@ export const quizAttempts = pgTable(
     answers: jsonb("answers").notNull(),
     score: integer("score").notNull(),
     total: integer("total").notNull(),
+    // The quiz as answered (courses/quiz-definition.ts): an attempt counts
+    // towards the lesson's completion only while the block still asks it.
+    // Null on attempts recorded before it was kept (they count as before).
+    quizDigest: text("quiz_digest"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
@@ -1152,3 +1163,45 @@ export type FolderQuizQuestionRow = typeof folderQuizQuestions.$inferSelect;
 export type FolderQuizSessionRow = typeof folderQuizSessions.$inferSelect;
 export type IdentityRow = typeof identities.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => "bytea",
+});
+
+// Browser uploads arrive in parts below the serverless request-body limit
+// (Vercel: 4.5 MB). Parts are reassembled and deleted by the request that
+// consumes the upload; maintenance removes parts nobody consumed.
+export const uploadParts = pgTable(
+  "upload_parts",
+  {
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    uploadId: text("upload_id").notNull(),
+    partIndex: integer("part_index").notNull(),
+    bytes: bytea("bytes").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.ownerId, table.uploadId, table.partIndex] }),
+    createdIdx: index("upload_parts_created_idx").on(table.createdAt),
+  }),
+);
+
+// Files attached to Tutor chat messages. Messages carry only a reference
+// (/api/chat-attachments/<id>), so a conversation does not resend the bytes
+// with every turn. Kept for a limited time (maintenance prunes them).
+export const chatAttachments = pgTable(
+  "chat_attachments",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    fileName: text("file_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    byteLength: integer("byte_length").notNull(),
+    bytes: bytea("bytes").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    ownerCreatedIdx: index("chat_attachments_owner_created_idx").on(table.ownerId, table.createdAt),
+    createdIdx: index("chat_attachments_created_idx").on(table.createdAt),
+  }),
+);

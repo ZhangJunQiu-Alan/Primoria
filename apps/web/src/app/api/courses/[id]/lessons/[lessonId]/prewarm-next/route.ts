@@ -3,8 +3,11 @@ import { requireAuthUser } from "@/lib/auth/guard";
 import { getCourse } from "@/lib/courses/store";
 import { enqueueLessonGenerationJob, toLessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
 import { CourseResourceNotFoundError } from "@/lib/courses/errors";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 // Speculative preload of the immediately-next outline lesson while the learner
 // studies the current one (docs/product/feature_specification.md §28). Fired when a generated
@@ -13,7 +16,7 @@ export const dynamic = "force-dynamic";
 // course-end, decided without quiz evidence) and we skip. enqueue is idempotent,
 // so a repeat call returns the existing/already-generated job. This never bypasses
 // the post-lesson confirm gate — it only warms the cache so accept is instant.
-export async function POST(_request: Request, context: { params: Promise<{ id: string; lessonId: string }> }) {
+async function handlePost(_request: Request, context: { params: Promise<{ id: string; lessonId: string }> }) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -45,3 +48,6 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: "Lesson prewarm failed. Please retry." }, { status: 500 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

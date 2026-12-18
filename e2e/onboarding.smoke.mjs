@@ -17,8 +17,7 @@ const BASE_URL = `http://localhost:${PORT}`;
 const USER_ID = "usr_ci_onboarding";
 const EMAIL = "ci-onboarding@example.com";
 const PASSWORD = "CiOnboarding123!";
-const AGENT_PORT = process.env.ONBOARDING_AGENT_PORT || "3218";
-const INTERNAL_SECRET = "onboarding-test-secret";
+const INTERNAL_SECRET = "onboarding-smoke-internal-secret-0123456789";
 const screenshotPath = path.resolve("test-results/onboarding-failure.png");
 const browserName = process.env.REGRESSION_BROWSER || "chromium";
 const browserType = playwright[browserName];
@@ -139,18 +138,16 @@ const runtimeEnv = {
   OPENAI_BASE_URL: modelServer.baseUrl,
   OPENAI_MODEL: "test",
   AI_MODEL_FAST: "test",
-  LESSON_WORKER_CONCURRENCY: "1",
   LESSON_BATCH_CONCURRENCY: "1",
   PRIMORIA_DISABLE_LOCAL_ENV: "1",
-  PRIMORIA_AGENT_URL: `http://127.0.0.1:${AGENT_PORT}`,
-  PRIMORIA_AGENT_INTERNAL_SECRET: INTERNAL_SECRET,
+  PRIMORIA_INTERNAL_SECRET: INTERNAL_SECRET,
 };
 
-Object.assign(process.env, runtimeEnv, { PORT: AGENT_PORT, HOST: "127.0.0.1" });
+// The tutor runs inside the web app and jobs run in its executor route,
+// kicked over loopback: no agent server, no worker processes (as on Vercel).
+Object.assign(process.env, runtimeEnv);
 const { migrateAgentRuntime } = await import("../apps/agent/src/runtime/migrate.mjs");
 await migrateAgentRuntime(process.env.DATABASE_URL);
-const { startAgentServer } = await import("../apps/agent/src/server.mjs");
-const agentRuntime = await startAgentServer();
 
 const server = spawn("pnpm", ["--filter", "@primoria/web", process.env.REGRESSION_WEB_MODE === "production" ? "start" : "dev"], {
   cwd: process.cwd(),
@@ -161,14 +158,6 @@ const server = spawn("pnpm", ["--filter", "@primoria/web", process.env.REGRESSIO
 server.stdout.on("data", (chunk) => process.stdout.write(`[next] ${chunk}`));
 server.stderr.on("data", (chunk) => process.stderr.write(`[next:err] ${chunk}`));
 
-const lessonWorker = spawn("pnpm", ["--filter", "@primoria/web", "worker:lesson-generation"], {
-  cwd: process.cwd(),
-  env: runtimeEnv,
-  stdio: ["ignore", "pipe", "pipe"],
-  detached: process.platform !== "win32",
-});
-lessonWorker.stdout.on("data", (chunk) => process.stdout.write(`[lesson] ${chunk}`));
-lessonWorker.stderr.on("data", (chunk) => process.stderr.write(`[lesson:err] ${chunk}`));
 
 let browser;
 let page;
@@ -279,10 +268,7 @@ try {
     }
   };
   signalProcess(server, "SIGTERM");
-  signalProcess(lessonWorker, "SIGTERM");
   await delay(1_000);
   if (server.exitCode === null) signalProcess(server, "SIGKILL");
-  if (lessonWorker.exitCode === null) signalProcess(lessonWorker, "SIGKILL");
-  await agentRuntime.close("onboarding smoke complete");
   await modelServer.close();
 }

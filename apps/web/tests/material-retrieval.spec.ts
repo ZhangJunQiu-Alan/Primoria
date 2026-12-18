@@ -230,6 +230,6 @@ describe("course Tutor material context", () => {
     const route = readFileSync(new URL("../src/app/api/copilotkit/route.ts", import.meta.url), "utf8");
     expect(route).toContain('const excerptContext = courseContext ? materialContext : "";');
     expect(route).toContain("text.includes(MATERIAL_CONTEXT_MARKER)");
-    expect(route).toContain("materialContextFor(user.id, json?.body)");
+    expect(route).toContain("materialContextFor(user.id, runInput)");
   });
 });

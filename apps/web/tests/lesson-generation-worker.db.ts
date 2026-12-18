@@ -13,6 +13,8 @@ import {
 import { processLessonGenerationJob } from "../src/lib/courses/lesson-generation-processor";
 import { compileLessonPlanIr } from "../src/lib/ai/course-generation/lesson-plan-compiler";
 import { CURRENT_CHECKPOINT_VERSIONS } from "../src/lib/ai/course-generation/versions";
+import { STATIC_GROUNDING } from "../src/lib/courses/lesson-grounding";
+import { BudgetExhaustedError } from "../src/lib/runtime/budget";
 import { LeaseLostError } from "../src/lib/ai/course-generation/generation-errors";
 import type { CourseContext } from "../src/lib/ai/deepagent/course-kg-context";
 import type { LessonGenerationContext } from "../src/lib/courses/lesson-generation-context";
@@ -143,26 +145,68 @@ async function main() {
       ok(cps[0].n === TOTAL_BATCHES + 1, "plan + every batch checkpointed");
     }
 
-    // ── Resume reuses compatible checkpoints (only missing batches regenerate) ─
-    {
+    // ── Resume reuses compatible checkpoints (only missing batches regenerate);
+    //    checkpoints written before grounding was recorded are not reused ─────
+    for (const grounding of [STATIC_GROUNDING, undefined]) {
       const { ownerId, courseId, lessonId } = await freshLesson();
       await store.enqueueLessonGenerationJob({ ownerId, courseId, lessonId });
       const claim = await store.claimNextLessonGenerationJob({ workerId: "worker-b" });
       const fence = { jobId: claim!.job.id, workerId: claim!.workerId, leaseToken: claim!.leaseToken };
+      const versions = grounding ? { ...CURRENT_CHECKPOINT_VERSIONS, grounding } : CURRENT_CHECKPOINT_VERSIONS;
 
-      // Seed a compatible plan + 3 batch checkpoints copied from the first job.
+      // Seed a plan + 3 batch checkpoints copied from the first job.
       const compiled = compileLessonPlanIr(fixedIr, kg);
-      await store.upsertLessonGenerationCheckpoint(fence, { checkpointKey: `plan:v1`, kind: "plan", payload: { rawIr: fixedIr, compiledPlan: compiled }, versions: CURRENT_CHECKPOINT_VERSIONS });
+      await store.upsertLessonGenerationCheckpoint(fence, { checkpointKey: `plan:v1`, kind: "plan", payload: { rawIr: fixedIr, compiledPlan: compiled }, versions });
       const priorBatches = (await store.loadLessonGenerationCheckpoints(firstJobId)).filter((c) => c.kind === "batch").slice(0, 3);
       for (const cp of priorBatches) {
-        await store.upsertLessonGenerationCheckpoint(fence, { checkpointKey: cp.checkpointKey, kind: "batch", payload: cp.payload, versions: CURRENT_CHECKPOINT_VERSIONS });
+        await store.upsertLessonGenerationCheckpoint(fence, { checkpointKey: cp.checkpointKey, kind: "batch", payload: cp.payload, versions });
       }
 
       let writerCalls = 0;
       await processLessonGenerationJob(claim!, makeOptions(lessonId, () => (writerCalls += 1)));
-      ok(writerCalls === TOTAL_BATCHES - 3, "resume regenerates only the missing batches");
+      if (grounding) ok(writerCalls === TOTAL_BATCHES - 3, "resume regenerates only the missing batches");
+      else ok(writerCalls === TOTAL_BATCHES, "checkpoints without a grounding are written again");
       const lr = await sql`select status, jsonb_array_length(blocks) n from lessons where id=${lessonId}`;
       ok(lr[0].status === "generated" && lr[0].n === 16, "resumed job still publishes a complete lesson");
+    }
+
+    // ── Two slices through the real store: the second writes only what the
+    //    first did not checkpoint ─────────────────────────────────────────────
+    {
+      const { ownerId, courseId, lessonId } = await freshLesson();
+      await store.enqueueLessonGenerationJob({ ownerId, courseId, lessonId });
+      const first = await store.claimNextLessonGenerationJob({ workerId: "slice-a" });
+      const firstFence = { jobId: first!.job.id, workerId: first!.workerId, leaseToken: first!.leaseToken };
+      let firstWrites = 0;
+      const firstSlice = makeOptions(lessonId);
+      const stopped = await processLessonGenerationJob(first!, {
+        ...firstSlice,
+        writerInvoke: async (input: Parameters<typeof firstSlice.writerInvoke>[0]) => {
+          firstWrites += 1;
+          if (firstWrites > 3) throw new BudgetExhaustedError("slice over");
+          return firstSlice.writerInvoke(input);
+        },
+      }).then(() => null, (error: unknown) => error);
+      ok(stopped instanceof BudgetExhaustedError, "the first slice runs out of budget");
+      const written = (await store.loadLessonGenerationCheckpoints(firstFence.jobId)).filter((c) => c.kind === "batch");
+      ok(written.length >= 3 && written.every((c) => c.versions.grounding === STATIC_GROUNDING), `the first slice checkpointed its batches with their grounding (${written.length})`);
+      ok((await store.yieldLessonGenerationJob(firstFence)).ok, "the first slice yields");
+
+      const second = await store.claimNextLessonGenerationJob({ workerId: "slice-b" });
+      ok(second?.job.id === firstFence.jobId, "the next slice claims the job");
+      let planned = 0;
+      let secondWrites = 0;
+      await processLessonGenerationJob(second!, {
+        ...makeOptions(lessonId, () => (secondWrites += 1)),
+        plannerInvoke: async () => {
+          planned += 1;
+          return fixedIr;
+        },
+      });
+      ok(planned === 0, "the next slice reuses the plan");
+      ok(secondWrites === TOTAL_BATCHES - written.length, `the next slice writes only the missing batches (${secondWrites})`);
+      const [lesson] = await sql`select status from lessons where id=${lessonId}`;
+      ok(lesson.status === "generated", "the lesson is published");
     }
 
     // ── Stale worker cannot publish after its lease is reclaimed ───────────────

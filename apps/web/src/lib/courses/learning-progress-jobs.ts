@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { withClaimLock } from "../jobs/claim-lock";
+import { scheduleJobRun } from "../jobs/dispatch";
 import { learningProgressJobs } from "../db/schema";
 import type { GenerationErrorCategory } from "../ai/course-generation/generation-errors";
 import type { LearningDecision } from "./learning-progress-decider";
@@ -72,12 +74,13 @@ export type EnqueueLearningProgressJobResult =
   | { kind: "queued" | "running" | "retried"; job: LearningProgressJob }
   | { kind: "completed"; job: LearningProgressJob };
 
-export const LEASE_DURATION_MS = 5 * 60_000;
-export const HEARTBEAT_INTERVAL_MS = 60_000;
+export const LEASE_DURATION_MS = 2 * 60_000;
+export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const MAX_WORKER_ATTEMPTS = 2;
 const LEASE_SECONDS = LEASE_DURATION_MS / 1_000;
 
-const leaseExpiryExpr = sql.raw(`now() + interval '${LEASE_SECONDS} seconds'`);
+// From the moment of the write, not the transaction's start.
+const leaseExpiryExpr = sql.raw(`clock_timestamp() + interval '${LEASE_SECONDS} seconds'`);
 
 function randomId(prefix: string) {
   return `${prefix}_${randomBytes(9).toString("base64url")}${Date.now().toString(36)}`;
@@ -157,7 +160,10 @@ export async function enqueueLearningProgressJob(
     return { kind: "queued", job: rowToJob(rows[0]) };
   };
 
-  return db ? run(db) : getDb().transaction(run);
+  const result = await (db ? run(db) : getDb().transaction(run));
+  // Start the executor once this request has responded (the enqueue has committed).
+  if (result.kind === "queued" || result.kind === "retried") scheduleJobRun("learningProgress", "enqueue");
+  return result;
 }
 
 // ── Claim & lease ────────────────────────────────────────────────────────────
@@ -193,18 +199,30 @@ export async function claimNextLearningProgressJob(
   if (expireExhausted) await failExhaustedLearningProgressJobs();
 
   const leaseToken = newLeaseToken();
-  const result = await getDb().execute(sql`
+  // One running job per learner: the processor reads mastery, then writes it,
+  // so two jobs of one learner at once would lose updates. The claim lock makes
+  // the NOT EXISTS see every earlier claim.
+  const result = await withClaimLock("learningProgress", (tx) => tx.execute(sql`
     with candidate as (
-      select id
-      from learning_progress_jobs
-      where status = 'queued'
-        or (
-          status = 'running'
-          and lease_expires_at is not null
-          and lease_expires_at < now()
-          and attempts < max_attempts
+      select job.id
+      from learning_progress_jobs job
+      where (
+          job.status = 'queued'
+          or (
+            job.status = 'running'
+            and job.lease_expires_at is not null
+            and job.lease_expires_at < now()
+            and job.attempts < job.max_attempts
+          )
         )
-      order by created_at asc
+        and not exists (
+          select 1 from learning_progress_jobs other
+          where other.owner_id = job.owner_id
+            and other.id <> job.id
+            and other.status = 'running'
+            and other.lease_expires_at >= now()
+        )
+      order by job.created_at asc
       for update skip locked
       limit 1
     )
@@ -221,28 +239,24 @@ export async function claimNextLearningProgressJob(
     from candidate
     where job.id = candidate.id
     returning job.*
-  `);
+  `));
   const row = rowsFromResult(result).map(rawRowToJob)[0];
   if (!row) return undefined;
   return { job: row, workerId, leaseToken, leaseExpiresAt: row.leaseExpiresAt ?? Date.now() + LEASE_DURATION_MS };
 }
 
+/** Renew the lease: checked once the row is locked and extended from that
+ * moment (see lockFencedRow). */
 export async function renewLearningProgressLease(jobId: string, workerId: string, leaseToken: string): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(learningProgressJobs)
-    .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`now()`, updatedAt: sql`now()` })
-    .where(
-      and(
-        eq(learningProgressJobs.id, jobId),
-        eq(learningProgressJobs.status, "running"),
-        eq(learningProgressJobs.leaseOwner, workerId),
-        eq(learningProgressJobs.leaseToken, leaseToken),
-        sql`${learningProgressJobs.leaseExpiresAt} > now()`,
-      ),
-    )
-    .returning({ id: learningProgressJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedRow(tx, { jobId, workerId, leaseToken }))) return false;
+    await tx
+      .update(learningProgressJobs)
+      .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`clock_timestamp()`, updatedAt: sql`clock_timestamp()` })
+      .where(eq(learningProgressJobs.id, jobId));
+    return true;
+  });
 }
 
 // ── Fenced worker mutations ──────────────────────────────────────────────────
@@ -259,15 +273,33 @@ function fencedWhere({ jobId, workerId, leaseToken }: Fence) {
   );
 }
 
+/** This job's row, locked inside `tx`, with its lease checked against the
+ * clock once the lock is held: waiting for the lock may outlast the lease, and
+ * a condition in the locking query is decided before that wait (a row another
+ * transaction only locked, as an enqueue does, is not re-checked). */
+async function lockFencedRow(tx: DbOrTx, fence: Fence) {
+  const [job] = await tx.select().from(learningProgressJobs).where(fencedWhere(fence)).for("update");
+  if (!job) return undefined;
+  const live = rowsFromResult(
+    await tx.execute(sql`select lease_expires_at > clock_timestamp() as live from learning_progress_jobs where id = ${job.id}`),
+  );
+  return live[0]?.live === true ? job : undefined;
+}
+
+/** Lock this job's row inside `tx` while its lease is still ours. False when
+ * the lease is gone (expired or taken over): write nothing then. */
+export async function lockLearningProgressFence(fence: Fence, tx: DbOrTx): Promise<boolean> {
+  return Boolean(await lockFencedRow(tx, fence));
+}
+
 /** Fenced stage write. */
 export async function updateLearningProgressStage(fence: Fence, stage: LearningProgressStage): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(learningProgressJobs)
-    .set({ stage, updatedAt: sql`now()` })
-    .where(fencedWhere(fence))
-    .returning({ id: learningProgressJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedRow(tx, fence))) return false;
+    await tx.update(learningProgressJobs).set({ stage, updatedAt: sql`now()` }).where(eq(learningProgressJobs.id, fence.jobId));
+    return true;
+  });
 }
 
 export type FailLearningProgressJobResult = { ok: false } | { ok: true; status: "queued" | "failed" };
@@ -280,8 +312,7 @@ export async function failLearningProgressJob(
 ): Promise<FailLearningProgressJobResult> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select().from(learningProgressJobs).where(fencedWhere(fence)).for("update");
-    const job = jobRows[0];
+    const job = await lockFencedRow(tx, fence);
     if (!job) return { ok: false };
 
     const now = new Date();
@@ -308,26 +339,29 @@ export async function failLearningProgressJob(
 export async function completeLearningProgressJobWithDecision(
   fence: Fence,
   decision: LearningDecision,
-  db: DbOrTx = getDb(),
+  db?: DbOrTx,
 ): Promise<{ ok: boolean }> {
   requireDatabase();
-  const now = new Date();
-  const rows = await db
-    .update(learningProgressJobs)
-    .set({
-      status: "completed",
-      stage: "completed",
-      decision: decision as object,
-      decisionStatus: "pending",
-      leaseOwner: null,
-      leaseToken: null,
-      leaseExpiresAt: null,
-      completedAt: now,
-      updatedAt: now,
-    })
-    .where(fencedWhere(fence))
-    .returning({ id: learningProgressJobs.id });
-  return { ok: rows.length > 0 };
+  const run = async (tx: DbOrTx) => {
+    if (!(await lockFencedRow(tx, fence))) return { ok: false };
+    const now = new Date();
+    await tx
+      .update(learningProgressJobs)
+      .set({
+        status: "completed",
+        stage: "completed",
+        decision: decision as object,
+        decisionStatus: "pending",
+        leaseOwner: null,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        completedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(learningProgressJobs.id, fence.jobId));
+    return { ok: true };
+  };
+  return db ? run(db) : getDb().transaction(run);
 }
 
 // ── Owner-scoped reads / decision resolution ─────────────────────────────────

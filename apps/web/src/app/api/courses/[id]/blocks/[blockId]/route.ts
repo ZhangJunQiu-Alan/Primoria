@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { saveCodeBlockSource, updateBlock } from "@/lib/courses/store";
 import { requireAuthUser } from "@/lib/auth/guard";
+import { CourseEditConflictError } from "@/lib/courses/errors";
 import type { MindMapBlock, MindMapNode } from "@/lib/courses/types";
 
 const PatchSchema = z.discriminatedUnion("type", [
@@ -23,6 +24,17 @@ export async function PATCH(
   const body = PatchSchema.parse(await request.json());
   const ownerId = user?.id ?? null;
 
+  try {
+    return await applyPatch(courseId, blockId, body, ownerId);
+  } catch (error) {
+    if (error instanceof CourseEditConflictError) {
+      return NextResponse.json({ error: error.message, code: error.code, reason: error.reason }, { status: 409 });
+    }
+    throw error;
+  }
+}
+
+async function applyPatch(courseId: string, blockId: string, body: z.infer<typeof PatchSchema>, ownerId: string | null) {
   if (body.type === "code") {
     // Single-read read-modify-write (preserves other fields, backfills originalCode).
     const result = await saveCodeBlockSource(courseId, blockId, body.code, ownerId);

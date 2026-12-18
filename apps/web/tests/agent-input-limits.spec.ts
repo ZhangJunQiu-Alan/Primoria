@@ -38,13 +38,25 @@ describe("agent input limit wiring", () => {
   it("rejects oversized Tutor input before CopilotKit parses it", () => {
     const route = read("../src/app/api/copilotkit/route.ts");
     const post = route.slice(route.indexOf("export const POST"));
-    expect(post.indexOf("exceedsAgentInputArrayLimit(json?.body)")).toBeGreaterThan(-1);
-    expect(post.indexOf("exceedsAgentInputArrayLimit(json?.body)")).toBeLessThan(post.indexOf("handleRequest("));
+    expect(post.indexOf("exceedsAgentInputArrayLimit(envelopeInput)")).toBeGreaterThan(-1);
+    expect(post.indexOf("exceedsAgentInputArrayLimit(envelopeInput)")).toBeLessThan(post.indexOf("handleRequest("));
   });
 
-  it("rejects oversized Agent input before AG-UI parses it", () => {
-    const server = read("../../agent/src/server.mjs");
-    expect(server.indexOf("exceedsAgentInputArrayLimit(input)")).toBeGreaterThan(-1);
-    expect(server.indexOf("exceedsAgentInputArrayLimit(input)")).toBeLessThan(server.indexOf("RunAgentInputSchema.safeParse(input)"));
+  it("stores input values as Postgres can, and refuses keys it would have to rewrite", async () => {
+    const { parseTutorRunInput } = await import("@primoria/agent/runtime/inline");
+    const base = { threadId: "t", runId: "r", tools: [], context: [], forwardedProps: {}, messages: [{ id: "m", role: "user", content: "a\u0000b \ud83d" }] };
+    const parsed = parseTutorRunInput({ ...base, state: {} });
+    expect(parsed.messages[0].content).toBe("ab \ufffd");
+    // Two keys that differ only by a NUL would collapse into one (and could
+    // replace a field the server set), so such input is refused.
+    for (const state of [{ "primoria_owner_id\u0000": "x", primoria_owner_id: "owner" }, { "key\ud800": 1 }]) {
+      expect(() => parseTutorRunInput({ ...base, state })).toThrow(expect.objectContaining({ code: "invalid_agent_input" }));
+    }
+  });
+
+  it("rejects oversized Agent input before AG-UI parses it", async () => {
+    const { parseTutorRunInput } = await import("@primoria/agent/runtime/inline");
+    const input = { threadId: "t", runId: "r", state: {}, tools: [], context: [], forwardedProps: {}, messages: items(AGENT_INPUT_MAX_ARRAY_ITEMS + 1, { id: "m", role: "user", content: "x" }) };
+    expect(() => parseTutorRunInput(input)).toThrow(expect.objectContaining({ code: "agent_input_too_large" }));
   });
 });

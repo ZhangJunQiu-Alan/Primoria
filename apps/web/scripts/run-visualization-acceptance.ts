@@ -73,7 +73,7 @@ async function main() {
     process.once(signal, () => { void cleanup().finally(() => process.exit(130)); });
   }
   try {
-    app = startApp ? await startIsolatedApp({ databaseUrl: process.env.DATABASE_URL, webPort: Number(argument("--web-port") ?? 3124), agentPort: Number(argument("--agent-port") ?? 3218) }) : null;
+    app = startApp ? await startIsolatedApp({ databaseUrl: process.env.DATABASE_URL, webPort: Number(argument("--web-port") ?? 3124) }) : null;
     const base = app ? new URL(app.baseUrl) : attachBase;
     const swept = await sweepStaleAcceptanceOwners(cleanupSql);
     if (swept) console.log(`[acceptance] removed ${swept} synthetic owner(s) left by interrupted runs`);

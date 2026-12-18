@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./idle-backoff": {
-      "types": "./src/idle-backoff.d.mts",
-      "default": "./src/idle-backoff.mjs"
+    "./database-ssl": {
+      "types": "./src/database-ssl.d.mts",
+      "default": "./src/database-ssl.mjs"
     },
     "./readiness-cache": {
       "types": "./src/readiness-cache.d.mts",

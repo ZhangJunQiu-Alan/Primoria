@@ -33,6 +33,7 @@ import type {
   PhysicsSceneArtifact,
 } from "@/lib/agent-os";
 import { achievementByCode, LEVELS, type AchievementCode, type LevelCode } from "@/lib/gamification/catalog";
+import { quizDefinitionDigest } from "@/lib/courses/quiz-definition";
 import { InteractiveVisualization } from "@/components/generative-ui/interactive-visualization";
 import { useInteractiveT } from "@/components/generative-ui/interactive/i18n";
 
@@ -132,11 +133,17 @@ export function BlockRenderer({
   courseId,
   onBlockUpdated,
   contentLanguage,
+  lessonGenerating = false,
+  onPracticeStateChange,
 }: {
   block: CourseBlock;
   courseId?: string;
   onBlockUpdated?: (block: CourseBlock) => void;
   contentLanguage?: string | null;
+  /** The lesson is still a preview: its quizzes cannot be submitted yet. */
+  lessonGenerating?: boolean;
+  /** What the reader's Check button can do for this quiz now. */
+  onPracticeStateChange?: (blockId: string, state: PracticeState) => void;
 }) {
   if (block.type === "text") return <TextBlockView block={block} />;
   if (block.type === "analogy") return <AnalogyBlockView block={block} />;
@@ -144,7 +151,20 @@ export function BlockRenderer({
   if (block.type === "visual") return <VisualBlockView block={block} />;
   if (block.type === "image") return <ImageBlockView block={block} />;
   if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} onBlockUpdated={onBlockUpdated} />;
-  if (block.type === "quiz") return <QuizBlockView block={block} courseId={courseId} contentLanguage={contentLanguage} />;
+  if (block.type === "quiz") {
+    // Keyed by its questions too: a quiz the writer rewrote under the same id
+    // starts over instead of keeping answers chosen for other questions.
+    return (
+      <QuizBlockView
+        key={quizDefinitionKey(block)}
+        block={block}
+        courseId={courseId}
+        contentLanguage={contentLanguage}
+        lessonGenerating={lessonGenerating}
+        onPracticeStateChange={onPracticeStateChange}
+      />
+    );
+  }
   if (block.type === "mind_map") return <MindMapBlockView block={block} courseId={courseId} />;
   if (block.type === "slide") return <SlideBlockView block={block} />;
   if (block.type === "worksheet") return <WorksheetBlockView block={block} />;
@@ -457,6 +477,15 @@ function SlideBlockView({ block }: { block: SlideBlock }) {
   );
 }
 
+/** ready: Check can run (or retry a failed save); waiting: the lesson is
+ * still generating; busy: saving; done: answered and saved, or the quiz is
+ * gone or changed — Check has nothing left to do. */
+export type PracticeState = "ready" | "waiting" | "busy" | "done";
+
+function quizDefinitionKey(block: QuizBlock) {
+  return `${block.id}:${quizDefinitionDigest(block.questions)}`;
+}
+
 type QuizState =
   | { phase: "answering"; selections: Record<string, string | string[] | boolean> }
   | { phase: "submitted"; selections: Record<string, string | string[] | boolean>; score: number };
@@ -520,6 +549,8 @@ const QUIZ_COPY = {
     score: "Score",
     allCorrect: "All correct!",
     saveFailed: "Progress was not saved. Try again before leaving this lesson.",
+    lessonGenerating: "This lesson is still being written. You can check your answers once it finishes.",
+    quizChanged: "This quiz was updated. Reload the lesson to answer it again.",
     retry: "Retry saving",
     saving: "Saving…",
     xpEarned: "XP earned",
@@ -537,6 +568,8 @@ const QUIZ_COPY = {
     score: "得分",
     allCorrect: "全部正确！",
     saveFailed: "学习进度未保存，请在离开课程前重试。",
+    lessonGenerating: "本课还在生成，生成完成后即可检查作答。",
+    quizChanged: "这道测验已更新，请刷新页面后重新作答。",
     retry: "重试保存",
     saving: "保存中…",
     xpEarned: "获得 XP",
@@ -551,7 +584,19 @@ function quizCopyFor(language?: string | null) {
   return language?.toLowerCase().startsWith("zh") ? QUIZ_COPY.zh : QUIZ_COPY.en;
 }
 
-function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock; courseId?: string; contentLanguage?: string | null }) {
+function QuizBlockView({
+  block,
+  courseId,
+  contentLanguage,
+  lessonGenerating,
+  onPracticeStateChange,
+}: {
+  block: QuizBlock;
+  courseId?: string;
+  contentLanguage?: string | null;
+  lessonGenerating: boolean;
+  onPracticeStateChange?: (blockId: string, state: PracticeState) => void;
+}) {
   const copy = quizCopyFor(contentLanguage);
   const locale = contentLanguage?.toLowerCase().startsWith("zh") ? "zh" : "en";
   const submissionRef = useRef<QuizSubmission | null>(null);
@@ -561,6 +606,10 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
     unlockedAchievements: AchievementCode[];
   } | null>(null);
   const [saveError, setSaveError] = useState(false);
+  // The server turned the attempt away for good (the quiz changed or is gone).
+  const [stale, setStale] = useState(false);
+  // Persisted quizzes wait for the finished lesson (the server refuses previews).
+  const waiting = Boolean(courseId) && lessonGenerating;
   const [saving, setSaving] = useState(false);
   const [state, setState] = useState<QuizState>({
     phase: "answering",
@@ -575,6 +624,16 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
   }, []);
 
   const allAnswered = block.questions.every((q) => state.selections[q.id] !== undefined);
+  const practiceState: PracticeState = saving
+    ? "busy"
+    : stale || (state.phase === "submitted" && !saveError)
+      ? "done"
+      : waiting
+        ? "waiting"
+        : "ready";
+  useEffect(() => {
+    onPracticeStateChange?.(block.id, practiceState);
+  }, [block.id, onPracticeStateChange, practiceState]);
 
   useEffect(() => {
     if (!rewardNotice) return;
@@ -583,7 +642,7 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
   }, [rewardNotice]);
 
   const handleSubmit = useCallback(async () => {
-    if (saving || (state.phase === "submitted" && !saveError)) return;
+    if (saving || waiting || stale || (state.phase === "submitted" && !saveError)) return;
     // Local score is optimistic UI only; the server regrades authoritatively.
     const score = block.questions.filter((q) => isCorrect(q, state.selections[q.id])).length;
     if (state.phase === "answering") {
@@ -599,7 +658,10 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
         if (q.kind === "multi") return { kind: "multi" as const, questionId: q.id, selectedIds: Array.isArray(sel) ? sel : [] };
         return { kind: "truefalse" as const, questionId: q.id, selected: sel === true };
       });
-      const fingerprint = JSON.stringify(answers);
+      // A retry reuses its submission id only for the same answers to the same
+      // quiz: answers with the same ids to a quiz rewritten since are new.
+      const quizDigest = quizDefinitionDigest(block.questions);
+      const fingerprint = JSON.stringify({ quizDigest, answers });
       if (!submissionRef.current || submissionRef.current.fingerprint !== fingerprint) {
         submissionRef.current = loadQuizSubmission(courseId, block.id, fingerprint) ?? {
           id: crypto.randomUUID(),
@@ -611,9 +673,27 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
         const response = await fetch(`/api/courses/${courseId}/quiz`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ blockId: block.id, submissionId: submissionRef.current.id, answers }),
+          body: JSON.stringify({
+            blockId: block.id,
+            submissionId: submissionRef.current.id,
+            answers,
+            quizDigest,
+          }),
         });
-        if (!response.ok) throw new Error("quiz persistence failed");
+        if (!response.ok) {
+          const code = (await response.json().catch(() => null) as { code?: string } | null)?.code;
+          if (response.status === 409 && code === "lesson_generating") {
+            // The lesson went back to generating under us: answer again later.
+            setState({ phase: "answering", selections: state.selections });
+            return;
+          }
+          if (response.status === 404 || (response.status === 409 && code === "quiz_changed")) {
+            clearQuizSubmission(courseId, block.id, submissionRef.current.id);
+            setStale(true);
+            return;
+          }
+          throw new Error("quiz persistence failed");
+        }
         clearQuizSubmission(courseId, block.id, submissionRef.current.id);
         const payload = await response.json() as {
           rewards?: {
@@ -635,7 +715,7 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
         setSaving(false);
       }
     }
-  }, [block, courseId, saveError, saving, state]);
+  }, [block, courseId, saveError, saving, stale, state, waiting]);
 
   return (
     <BlockShell kind="quiz" title={block.title}>
@@ -651,11 +731,20 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
             copy={copy}
           />
         ))}
-        {state.phase === "answering" || saveError ? (
+        {stale ? (
+          <div className="course-quiz-save-error" role="alert">
+            <span>{copy.quizChanged}</span>
+          </div>
+        ) : waiting && state.phase === "answering" ? (
+          <div className="course-quiz-save-error" role="status">
+            <span>{copy.lessonGenerating}</span>
+          </div>
+        ) : null}
+        {!stale && (state.phase === "answering" || saveError) ? (
           <button
             className="course-quiz-submit"
             type="button"
-            disabled={saving || (state.phase === "answering" && !allAnswered)}
+            disabled={saving || waiting || (state.phase === "answering" && !allAnswered)}
             onClick={handleSubmit}
             tabIndex={-1}
             aria-hidden="true"
@@ -669,7 +758,7 @@ function QuizBlockView({ block, courseId, contentLanguage }: { block: QuizBlock;
               {copy.score}: {state.score} / {block.questions.length}
               {state.score === block.questions.length ? ` ${copy.allCorrect}` : ""}
             </div>
-            {saveError ? (
+            {saveError && !stale ? (
               <div className="course-quiz-save-error" role="alert">
                 <span>{copy.saveFailed}</span>
                 <button type="button" className="course-quiz-retry" disabled={saving} onClick={handleSubmit}>

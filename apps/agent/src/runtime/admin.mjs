@@ -1,4 +1,4 @@
-import { createRunStore } from "./run-store.mjs";
+import { createRunStore, resolveRunRetentionDays } from "./run-store.mjs";
 
 const [command = "status", argument] = process.argv.slice(2);
 const store = createRunStore();
@@ -23,7 +23,7 @@ try {
   } else if (command === "recover") {
     console.log(JSON.stringify({ recovered: await store.recoverStaleRuns() }));
   } else if (command === "prune") {
-    const days = Math.max(1, Number(argument ?? process.env.AGENT_RUN_RETENTION_DAYS ?? 30));
+    const days = resolveRunRetentionDays(argument ?? process.env.AGENT_RUN_RETENTION_DAYS);
     console.log(JSON.stringify({ deleted: await store.prune(days), retentionDays: days }));
   } else {
     throw new Error(`unknown command: ${command}`);

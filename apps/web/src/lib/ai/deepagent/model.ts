@@ -2,6 +2,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import type { CallbackHandlerMethods } from "@langchain/core/callbacks/base";
 import type { TutorProviderSettings } from "../types";
+import { clampTimeoutToBudget } from "../../runtime/budget";
 
 // One structured line per LLM call so prompt-cache hit rate is observable
 // (DeepSeek reports prompt_cache_hit_tokens; OpenAI-style providers report
@@ -95,13 +96,20 @@ export function contentTierSettings(settings: TutorProviderSettings = {}): Tutor
   return content ? { ...settings, model: content } : settings;
 }
 
+/** Per-request deadline for tutor-tier calls. Without one the provider SDKs
+ * wait 600 s and LangChain retries 6 times — far past a function's lifetime. */
+export const TUTOR_MODEL_TIMEOUT_MS = 150_000;
+
 export function createTutorModel(
   settings: TutorProviderSettings = {},
-  options: { streaming?: boolean; maxTokens?: number } = {},
+  options: { streaming?: boolean; maxTokens?: number; timeoutMs?: number } = {},
 ) {
   const { provider, baseUrl, apiKey, model } = resolveProviderSettings(settings);
   const streaming = options.streaming ?? true;
   const maxTokens = options.maxTokens ?? 16384;
+  // Inside an execution budget (a job slice or a route's invocation) a call
+  // may not outlive it.
+  const timeout = clampTimeoutToBudget(options.timeoutMs ?? TUTOR_MODEL_TIMEOUT_MS);
   if (provider === "anthropic-compatible") {
     return new ChatAnthropic({
       model,
@@ -110,6 +118,8 @@ export function createTutorModel(
       temperature: 0.2,
       maxTokens,
       streaming,
+      maxRetries: 1,
+      clientOptions: { timeout },
       callbacks: llmUsageCallbacks("tutor-model"),
     });
   }
@@ -121,6 +131,8 @@ export function createTutorModel(
     temperature: 0.2,
     maxTokens,
     streaming,
+    maxRetries: 1,
+    timeout,
     modelKwargs: model.startsWith("deepseek-") && model === process.env.AI_MODEL_FAST?.trim()
       ? { thinking: { type: "enabled" }, reasoning_effort: "low" }
       : undefined,
@@ -142,7 +154,7 @@ export function createUtilityModel(
   const { provider, baseUrl, apiKey, model } = resolveProviderSettings(fastTierSettings(settings));
   const temperature = options.temperature ?? 0;
   const maxTokens = options.maxTokens ?? 512;
-  const timeout = options.timeoutMs ?? 12_000;
+  const timeout = clampTimeoutToBudget(options.timeoutMs ?? 12_000);
   if (provider === "anthropic-compatible") {
     return new ChatAnthropic({
       model,
@@ -152,6 +164,7 @@ export function createUtilityModel(
       maxTokens,
       streaming: false,
       maxRetries: 1,
+      clientOptions: { timeout },
       callbacks: llmUsageCallbacks("utility-model"),
     });
   }

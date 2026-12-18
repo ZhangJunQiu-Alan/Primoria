@@ -9,7 +9,12 @@ import {
 } from "@/lib/agent-os/ai";
 import { requireAuthUser } from "@/lib/auth/guard";
 import { InvalidMermaidDefinitionError } from "@/lib/courses/mermaid-validation";
-import { CourseEditRejectedError, CourseResourceNotFoundError } from "@/lib/courses/errors";
+import { CourseEditConflictError, CourseEditRejectedError, CourseResourceNotFoundError } from "@/lib/courses/errors";
+import { isBudgetStop } from "@/lib/runtime/budget";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
+
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const GeneratableBlockTypeSchema = z.enum([
   "text",
@@ -60,7 +65,7 @@ const LegacyRewriteSchema = z.object({
   selectedText: z.string().optional(),
 });
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -116,12 +121,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (error instanceof CourseResourceNotFoundError) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 404 });
     }
+    if (error instanceof CourseEditConflictError) {
+      return NextResponse.json({ error: error.message, code: error.code, reason: error.reason }, { status: 409 });
+    }
     if (error instanceof CourseEditRejectedError) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 422 });
     }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: "Invalid course edit request", code: "invalid_request" }, { status: 400 });
     }
+    if (isBudgetStop(error)) {
+      return NextResponse.json({ error: "The edit took too long. Please retry.", code: "timeout" }, { status: 504 });
+    }
     return NextResponse.json({ error: "Course edit failed. Please retry." }, { status: 500 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

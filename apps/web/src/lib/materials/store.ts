@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 
-import { getDb } from "../db/client";
+import { getDb, type DbTransaction } from "../db/client";
 import {
   courses,
   learningMaterialChunks,
@@ -12,7 +12,7 @@ import {
 } from "../db/schema";
 import type { PreparedMaterial } from "./ingest";
 import { rebuildFolderGraph } from "./folder-graph-store";
-import { enqueueLectureKgJob } from "./lecture-kg-jobs";
+import { enqueueLectureKgJob, lockFolderGraphs, MaterialMovedError, retryOnMaterialMoved } from "./lecture-kg-jobs";
 import { insertionPosition, parseLectureNumber } from "./ordering";
 import type { MaterialChunkRef, MaterialKgStatus, MaterialOrderSource, MaterialRole, MaterialSummary } from "./types";
 
@@ -81,11 +81,21 @@ export async function getMaterialsByIds(ownerId: string, ids: string[]): Promise
 
 export type InsertMaterialResult = { material: MaterialSummary; duplicate: boolean };
 
+/** The folder an upload was filed into was deleted before the upload landed. */
+export class MaterialFolderGoneError extends Error {
+  constructor() {
+    super("The folder was deleted.");
+    this.name = "MaterialFolderGoneError";
+  }
+}
+
 /** Insert a material and all of its chunks atomically into `placement.folderId`
- * (which the caller has verified belongs to the owner). The folder row is
- * locked so concurrent uploads into one folder get distinct positions.
- * Re-uploading the same bytes (same owner + sha256) returns the existing
- * material untouched, wherever it lives. */
+ * (the owner's). The folder's graph lock is taken first, as folder deletion
+ * and every other writer of a folder's files take it (lockFolderGraphs), so a
+ * deletion sees the upload or the upload sees the folder gone
+ * (MaterialFolderGoneError); then the folder row, so concurrent uploads into
+ * one folder get distinct positions. Re-uploading the same bytes (same
+ * owner + sha256) returns the existing material untouched, wherever it lives. */
 export async function insertMaterial(
   ownerId: string,
   prepared: PreparedMaterial,
@@ -94,11 +104,21 @@ export async function insertMaterial(
   const db = getDb();
   return db.transaction(async (tx) => {
     const now = new Date();
+    await lockFolderGraphs(tx, [placement.folderId]);
     const [folder] = await tx
       .select({ id: materialFolders.id, kind: materialFolders.kind })
       .from(materialFolders)
       .where(and(eq(materialFolders.id, placement.folderId), eq(materialFolders.ownerId, ownerId)))
       .for("update");
+    if (!folder) {
+      const [existing] = await tx
+        .select()
+        .from(learningMaterials)
+        .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.contentSha256, prepared.contentSha256)))
+        .limit(1);
+      if (existing) return { material: toMaterialSummary(existing), duplicate: true };
+      throw new MaterialFolderGoneError();
+    }
     const siblings = await tx
       .select({ position: learningMaterials.position, lectureNumber: learningMaterials.lectureNumber })
       .from(learningMaterials)
@@ -154,7 +174,7 @@ export async function insertMaterial(
       await tx.insert(learningMaterialChunks).values(rows.slice(i, i + 200));
     }
     // A lecture filed under a subject gets its small KG built by the worker.
-    if (folder?.kind === "subject" && placement.role === "lecture") {
+    if (folder.kind === "subject" && placement.role === "lecture") {
       await enqueueLectureKgJob(tx, { ownerId, materialId: inserted.id, folderId: placement.folderId });
       return { material: toMaterialSummary({ ...inserted, kgStatus: "pending" }), duplicate: false };
     }
@@ -204,6 +224,31 @@ export async function getChunkLocators(
   return rows.filter((row) => wanted.has(`${row.materialId}#${row.ordinal}`));
 }
 
+/** Hold these files until commit, so that what is decided from them stands
+ * (a course is not created on a file deleted meanwhile): their folders'
+ * graph locks first, then the rows, as deleteMaterial takes them. False when
+ * one of them is gone; MaterialMovedError (retryOnMaterialMoved) when one
+ * changed folder in between. */
+export async function lockMaterialSet(tx: DbTransaction, ownerId: string, materialIds: readonly string[]): Promise<boolean> {
+  const ids = [...new Set(materialIds)].sort();
+  const peek = await tx
+    .select({ id: learningMaterials.id, folderId: learningMaterials.folderId })
+    .from(learningMaterials)
+    .where(and(eq(learningMaterials.ownerId, ownerId), inArray(learningMaterials.id, ids)));
+  if (peek.length !== ids.length) return false;
+  await lockFolderGraphs(tx, peek.map((row) => row.folderId));
+  const locked = await tx
+    .select({ id: learningMaterials.id, folderId: learningMaterials.folderId })
+    .from(learningMaterials)
+    .where(and(eq(learningMaterials.ownerId, ownerId), inArray(learningMaterials.id, ids)))
+    .orderBy(asc(learningMaterials.id))
+    .for("update");
+  if (locked.length !== ids.length) return false;
+  const folderOf = new Map(peek.map((row) => [row.id, row.folderId]));
+  if (locked.some((row) => folderOf.get(row.id) !== row.folderId)) throw new MaterialMovedError();
+  return true;
+}
+
 export type DeleteMaterialResult =
   | { ok: true }
   | { ok: false; reason: "not_found" }
@@ -214,7 +259,14 @@ export type DeleteMaterialResult =
  * graphs, because its planned lessons would lose their grounding source. The
  * file's subject folder graph is re-assembled without it. */
 export async function deleteMaterial(ownerId: string, materialId: string): Promise<DeleteMaterialResult> {
-  return getDb().transaction(async (tx) => {
+  return retryOnMaterialMoved(() => getDb().transaction(async (tx) => {
+    // The folder's graph lock first, then the material (lecture-kg-jobs.ts).
+    const [peek] = await tx
+      .select({ folderId: learningMaterials.folderId })
+      .from(learningMaterials)
+      .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.id, materialId)));
+    if (!peek) return { ok: false, reason: "not_found" } as const;
+    await lockFolderGraphs(tx, [peek.folderId]);
     const [material] = await tx
       .select({ id: learningMaterials.id, folderId: learningMaterials.folderId })
       .from(learningMaterials)
@@ -222,6 +274,7 @@ export async function deleteMaterial(ownerId: string, materialId: string): Promi
       .for("update")
       .limit(1);
     if (!material) return { ok: false, reason: "not_found" } as const;
+    if (material.folderId !== peek.folderId) throw new MaterialMovedError();
 
     // Only hand-picked material-set graphs block deletion; a subject folder's
     // graph is re-assembled without the file (subject-folders.md §4.3).
@@ -251,5 +304,5 @@ export async function deleteMaterial(ownerId: string, materialId: string): Promi
       .where(and(eq(learningMaterials.ownerId, ownerId), eq(learningMaterials.id, materialId)));
     await rebuildFolderGraph(ownerId, material.folderId, tx);
     return { ok: true } as const;
-  });
+  }));
 }

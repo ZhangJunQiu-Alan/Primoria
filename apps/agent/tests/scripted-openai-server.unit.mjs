@@ -8,9 +8,12 @@ test("scripted model teardown closes unfinished client connections", { timeout: 
   const server = await startScriptedOpenAIServer();
   const url = new URL(server.baseUrl);
   const socket = connect({ host: url.hostname, port: Number(url.port) });
+  // The server may end the connection with a reset: that closes it too.
+  socket.on("error", () => {});
   try {
     await once(socket, "connect");
-    const closed = once(socket, "close");
+    // Not events.once: it rejects on the reset's "error" before "close".
+    const closed = new Promise((resolve) => socket.once("close", resolve));
     await server.close();
     await closed;
     assert.equal(socket.destroyed, true);

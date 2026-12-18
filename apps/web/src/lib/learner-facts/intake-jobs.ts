@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 
 import type { GenerationErrorCategory } from "../ai/course-generation/generation-errors";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { scheduleJobRun } from "../jobs/dispatch";
 import { learnerProfiles, profileFactIntakeJobs } from "../db/schema";
 
 export type ProfileFactIntakeSource = "onboarding" | "settings";
@@ -52,14 +53,15 @@ export class ProfileFactIntakeBusyError extends Error {
   }
 }
 
-export const PROFILE_INTAKE_LEASE_DURATION_MS = 5 * 60_000;
-export const PROFILE_INTAKE_HEARTBEAT_INTERVAL_MS = 60_000;
+export const PROFILE_INTAKE_LEASE_DURATION_MS = 2 * 60_000;
+export const PROFILE_INTAKE_HEARTBEAT_INTERVAL_MS = 30_000;
 export const PROFILE_INTAKE_MAX_ATTEMPTS = 2;
 export const PROFILE_INTAKE_STALE_MS = 5 * 60_000;
 
 const ACTIVE_STATUSES: ProfileFactIntakeJobStatus[] = ["queued", "running"];
 const LEASE_SECONDS = PROFILE_INTAKE_LEASE_DURATION_MS / 1_000;
-const leaseExpiryExpr = sql.raw(`now() + interval '${LEASE_SECONDS} seconds'`);
+// From the moment of the write (now() is the transaction's start).
+const leaseExpiryExpr = sql.raw(`clock_timestamp() + interval '${LEASE_SECONDS} seconds'`);
 
 function requireDatabase() {
   if (!hasDatabaseUrl()) throw new Error("DATABASE_URL is not configured. Profile fact intake requires Postgres.");
@@ -89,7 +91,7 @@ export async function enqueueProfileFactIntakeJob(input: {
   }
   const hash = sourceHash(cleanText);
 
-  return getDb().transaction(async (tx) => {
+  const result = await getDb().transaction(async (tx) => {
     const activeRows = await tx
       .select()
       .from(profileFactIntakeJobs)
@@ -158,6 +160,9 @@ export async function enqueueProfileFactIntakeJob(input: {
 
     return { kind: row.status as "queued" | "running", job: rowToJob(row) };
   });
+  // Start the executor once this request has responded (the enqueue has committed).
+  if (result.kind === "queued") scheduleJobRun("profileFactIntake", "enqueue");
+  return result;
 }
 
 export async function getProfileFactIntakeJob(ownerId: string, jobId: string): Promise<ProfileFactIntakeJob | null> {
@@ -256,14 +261,17 @@ export async function claimNextProfileFactIntakeJob({ workerId }: { workerId: st
   return { job, workerId, leaseToken, leaseExpiresAt: job.leaseExpiresAt ?? Date.now() + PROFILE_INTAKE_LEASE_DURATION_MS };
 }
 
+/** Extend a live lease from the current moment (see lockFencedRow). */
 export async function renewProfileFactIntakeLease(jobId: string, workerId: string, leaseToken: string): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(profileFactIntakeJobs)
-    .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`now()`, updatedAt: sql`now()` })
-    .where(fencedWhere({ jobId, workerId, leaseToken }))
-    .returning({ id: profileFactIntakeJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedRow(tx, { jobId, workerId, leaseToken }))) return false;
+    await tx
+      .update(profileFactIntakeJobs)
+      .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`clock_timestamp()`, updatedAt: sql`clock_timestamp()` })
+      .where(eq(profileFactIntakeJobs.id, jobId));
+    return true;
+  });
 }
 
 export async function failExhaustedProfileFactIntakeJobs(
@@ -321,11 +329,32 @@ export async function failExhaustedProfileFactIntakeJobs(
   });
 }
 
+/** Lock the job row under its live lease at the start of the completing
+ * transaction (false when the lease is gone). */
+export async function lockProfileFactIntakeFence(executor: DbOrTx, fence: ProfileFactIntakeFence): Promise<boolean> {
+  return Boolean(await lockFencedRow(executor, fence));
+}
+
+/** The fenced job, locked, while its lease is live. The lease is checked
+ * against the clock once the lock is held: a repeated enqueue holds the
+ * running job's row without changing it, a wait behind it may outlast the
+ * lease, and the condition in the locking query (against the transaction's
+ * start) is not checked again after the wait. */
+async function lockFencedRow(executor: DbOrTx, fence: ProfileFactIntakeFence) {
+  const [job] = await executor.select().from(profileFactIntakeJobs).where(fencedWhere(fence)).for("update");
+  if (!job) return undefined;
+  const live = rowsFromResult(
+    await executor.execute(sql`select lease_expires_at > clock_timestamp() as live from profile_fact_intake_jobs where id = ${job.id}`),
+  );
+  return live[0]?.live === true ? job : undefined;
+}
+
 export async function completeProfileFactIntakeJobTx(
   executor: DbOrTx,
   fence: ProfileFactIntakeFence,
   result: ProfileFactIntakeResult,
 ): Promise<boolean> {
+  if (!(await lockFencedRow(executor, fence))) return false;
   const now = new Date();
   const rows = await executor
     .update(profileFactIntakeJobs)
@@ -339,7 +368,7 @@ export async function completeProfileFactIntakeJobTx(
       completedAt: now,
       updatedAt: now,
     })
-    .where(fencedWhere(fence))
+    .where(eq(profileFactIntakeJobs.id, fence.jobId))
     .returning({ id: profileFactIntakeJobs.id });
   return rows.length > 0;
 }
@@ -350,8 +379,7 @@ export async function failProfileFactIntakeJob(
 ): Promise<{ ok: false } | { ok: true; status: "queued" | "failed"; job: ProfileFactIntakeJob }> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const rows = await tx.select().from(profileFactIntakeJobs).where(fencedWhere(fence)).for("update");
-    const row = rows[0];
+    const row = await lockFencedRow(tx, fence);
     if (!row) return { ok: false } as const;
     const now = new Date();
     const willRetry = failure.retryable && row.attempts < row.maxAttempts;

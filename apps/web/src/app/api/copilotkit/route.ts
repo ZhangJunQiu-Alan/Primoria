@@ -4,9 +4,23 @@ import {
   copilotRuntimeNextJSAppRouterEndpoint,
 } from "@copilotkit/runtime";
 import { LangGraphHttpAgent } from "@copilotkit/runtime/langgraph";
-import { NextRequest } from "next/server";
+import { AgentRunner, type AgentRunnerRunRequest } from "@copilotkit/runtime/v2";
+import {
+  cancelTutorRun,
+  cancelTutorRunsForClientThread,
+  parseTutorRunInput,
+  resolveTutorModel,
+  resumeTutorRun,
+  RUN_ABORT,
+  startTutorRun,
+  streamTutorRunEvents,
+  type TutorRunOutcome,
+} from "@primoria/agent/runtime/inline";
+import { after, NextRequest } from "next/server";
+import { EMPTY, Observable } from "rxjs";
 import { normalizeCopilotMessagesWithAttachments } from "@/lib/agent-os";
-import { getAgentInternalToken } from "@/lib/ai/agent-internal-auth";
+import { MAX_EXPANDED_RUN_INPUT_CHARS } from "@/lib/ai/copilot-attachments";
+import { parseRequestStart, REQUEST_START_HEADER } from "@/lib/runtime/request-budget";
 import { getLearnerProfile } from "@/lib/learner-profile/store";
 import { listActiveFacts } from "@/lib/learner-facts/store";
 import { selectPlannerFacts } from "@/lib/courses/lesson-generation-context";
@@ -15,20 +29,34 @@ import { buildCourseMaterialTutorContext, MATERIAL_CONTEXT_MARKER } from "@/lib/
 
 import { requireAuthUser } from "@/lib/auth/guard";
 import { exceedsAgentInputArrayLimit } from "@primoria/contracts/agent-input-limits";
+import { isSingleRouteEnvelope, runInputOf, withRunMessages } from "@/lib/copilot/run-envelope";
+import { loadThreadSnapshot, threadSnapshotEvents } from "@/lib/copilot/thread-snapshot";
 import { resolveTutorLanguage } from "@primoria/contracts/tutor-language";
 import { getUserPreferences, type ContentLanguage } from "@/lib/settings/user-settings";
 
-const agentRuntimeBaseUrl = process.env.PRIMORIA_AGENT_URL ?? "http://localhost:2024";
-const agentRuntimeUrl = `${agentRuntimeBaseUrl.replace(/\/$/, "")}/agent`;
+// The tutor run executes inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
-function settingsFromEnvironment() {
-  const provider = process.env.AI_PROVIDER === "anthropic-compatible" ? "anthropic-compatible" : "openai-compatible";
-  return {
-    provider,
-    baseUrl: provider === "anthropic-compatible" ? process.env.ANTHROPIC_BASE_URL : process.env.OPENAI_BASE_URL,
-    apiKey: provider === "anthropic-compatible" ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY,
-    model: provider === "anthropic-compatible" ? process.env.ANTHROPIC_MODEL : process.env.OPENAI_MODEL,
-  } as const;
+// Deadlines measured from the start of the request, inside maxDuration: the
+// run is stopped (and recorded as failed) first, then the stream ends with a
+// RUN_ERROR if it is still open (and stops the run if it is still going).
+const TUTOR_RUN_HARD_MS = 265_000;
+const TUTOR_STREAM_DEADLINE_MS = 285_000;
+
+/** Keep the function alive until `promise` settles, even after the client
+ * disconnects. Outside a request scope (tests) the promise runs on anyway. */
+function keepAlive(promise: Promise<unknown>) {
+  try {
+    after(promise);
+  } catch {
+    // no request scope
+  }
+}
+
+/** Attachments are prepared for the model the tutor runs on (AI_MODEL_TUTOR):
+ * images are only sent when that model can see them. */
+function tutorModelSettings() {
+  return { model: resolveTutorModel() };
 }
 
 function flattenCourseBlocks(course: any) {
@@ -90,12 +118,15 @@ function formatLearnerProfileContextForAgent(facts: LearnerFact[] = []) {
 
 function withHiddenAgentContext(content: unknown, contexts: string[]) {
   const visibleText = stripInjectedCourseContext(content);
-  return [
+  const text = [
     ...contexts.filter(Boolean),
     "",
     "Learner question:",
     visibleText,
   ].join("\n");
+  // Images the learner attached stay with the message.
+  const images = Array.isArray(content) ? content.filter((part) => part?.type === "image") : [];
+  return images.length > 0 ? [{ type: "text", text }, ...images] : text;
 }
 
 function stripInjectedCourseContext(content: unknown) {
@@ -157,56 +188,63 @@ function sanitizeAgentState(state: any) {
   };
 }
 
-class PrimoriaHttpAgent extends LangGraphHttpAgent {
-  ownerId: string | null;
+// Runs the tutor graph in-process. The class extends LangGraphHttpAgent only
+// for CopilotKit's agent plumbing (clone, message/state handling); run() never
+// makes an HTTP request. Events come from the durable event log.
+class PrimoriaTutorAgent extends LangGraphHttpAgent {
+  ownerId: string;
   learnerProfile: LearnerProfile | null;
   learnerFacts: LearnerFact[];
   materialContext: string;
-  runtimeBaseUrl: string;
-  activeRunId: string | null;
   contentLanguage: ContentLanguage;
+  requestStartedAt: number;
+  requestSignal: AbortSignal | null;
+  detached: AbortController;
 
-  constructor(config: ConstructorParameters<typeof LangGraphHttpAgent>[0] & { runtimeBaseUrl: string; ownerId?: string | null; learnerProfile?: LearnerProfile | null; learnerFacts?: LearnerFact[]; materialContext?: string; contentLanguage?: ContentLanguage }) {
-    const { runtimeBaseUrl, ownerId, learnerProfile, learnerFacts, materialContext, contentLanguage, ...agentConfig } = config;
+  constructor(config: ConstructorParameters<typeof LangGraphHttpAgent>[0] & { ownerId: string; learnerProfile?: LearnerProfile | null; learnerFacts?: LearnerFact[]; materialContext?: string; contentLanguage?: ContentLanguage; requestStartedAt: number; requestSignal?: AbortSignal | null }) {
+    const { ownerId, learnerProfile, learnerFacts, materialContext, contentLanguage, requestStartedAt, requestSignal, ...agentConfig } = config;
     super(agentConfig);
-    this.runtimeBaseUrl = runtimeBaseUrl;
-    this.ownerId = ownerId ?? null;
+    this.ownerId = ownerId;
     this.learnerProfile = learnerProfile ?? null;
     this.learnerFacts = learnerFacts ?? [];
     this.materialContext = materialContext ?? "";
-    this.activeRunId = null;
     this.contentLanguage = contentLanguage ?? "auto";
+    this.requestStartedAt = requestStartedAt;
+    this.requestSignal = requestSignal ?? null;
+    this.detached = new AbortController();
   }
 
   clone() {
-    const cloned = super.clone() as PrimoriaHttpAgent;
-    cloned.runtimeBaseUrl = this.runtimeBaseUrl;
+    const cloned = super.clone() as PrimoriaTutorAgent;
     cloned.ownerId = this.ownerId;
     cloned.learnerProfile = this.learnerProfile;
     cloned.learnerFacts = this.learnerFacts;
     cloned.materialContext = this.materialContext;
-    cloned.activeRunId = this.activeRunId;
     cloned.contentLanguage = this.contentLanguage;
+    cloned.requestStartedAt = this.requestStartedAt;
+    cloned.requestSignal = this.requestSignal;
+    cloned.detached = new AbortController();
     return cloned;
   }
 
-  connect() {
-    // Product chat history is restored from Postgres on the web side. Avoid
-    // attaching CopilotKit's UI thread directly to a LangGraph checkpoint on
-    // mount, because stale dev checkpoints can re-inject old/malformed messages
-    // before the learner sends anything.
-    return { subscribe: (subscriber: any) => { subscriber?.complete?.(); return { unsubscribe() {} }; } } as any;
+  /** Stop streaming to this request; the run itself is not touched. */
+  detach() {
+    this.detached.abort();
   }
 
-  run(input: any) {
-    // Keep Primoria product chat history in Postgres while using a fresh
-    // LangGraph runtime checkpoint per run. This avoids stale dev checkpoints
-    // causing @ag-ui/langgraph "Message not found" errors.
-    this.activeRunId = input.runId;
-    const ownerId = this.ownerId ?? undefined;
+  connect() {
+    // Product chat history is restored from Postgres on the web side.
+    return EMPTY as any;
+  }
+
+  // Keep Primoria product chat history in Postgres while using a fresh
+  // LangGraph runtime checkpoint per run. This avoids stale dev checkpoints
+  // causing @ag-ui/langgraph "Message not found" errors.
+  private prepareRunInput(input: any) {
+    const ownerId = this.ownerId;
     const appContext = Array.isArray(input?.context) ? input.context : [];
     const sanitizedState = sanitizeAgentState(input?.state);
-    return super.run({
+    return {
       ...input,
       threadId: input.runId,
       messages: normalizeAgentMessages(input?.messages, appContext, this.learnerFacts, this.materialContext),
@@ -214,6 +252,8 @@ class PrimoriaHttpAgent extends LangGraphHttpAgent {
         ...sanitizedState,
         primoria_owner_id: ownerId,
         user_id: ownerId,
+        // Lets a stop request from any instance find this run.
+        primoria_client_thread_id: typeof input?.threadId === "string" ? input.threadId : null,
         // Always set server-side so a client-supplied value never survives the spread.
         primoria_tutor_style: this.learnerProfile?.tutorStyle ?? null,
         primoria_content_language: resolveTutorLanguage(this.contentLanguage, input?.messages),
@@ -239,48 +279,240 @@ class PrimoriaHttpAgent extends LangGraphHttpAgent {
           },
         },
       },
+    };
+  }
+
+  run(input: any): any {
+    // The run input is persisted as JSON; drop anything that is not.
+    const prepared = JSON.parse(JSON.stringify(this.prepareRunInput(input)));
+    return new Observable<any>((subscriber) => {
+      const unsubscribed = new AbortController();
+      const stopStreaming = AbortSignal.any([unsubscribed.signal, this.detached.signal]);
+      this.streamRun(prepared, (event) => subscriber.next(event), stopStreaming)
+        .then(() => subscriber.complete(), (error) => subscriber.error(error));
+      return () => unsubscribed.abort();
     });
   }
 
-  abortRun() {
-    super.abortRun();
-    if (!this.activeRunId) return;
-    void fetch(`${this.runtimeBaseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(this.activeRunId)}/cancel`, {
-      method: "POST",
-      headers: {
-        "x-primoria-agent-token": getAgentInternalToken(),
-        "x-primoria-owner-id": this.ownerId ?? "local-dev",
-      },
-    }).catch(() => {});
+  private async streamRun(prepared: unknown, emit: (event: unknown) => void, stopStreaming: AbortSignal) {
+    const ownerId = this.ownerId;
+    const runInput = parseTutorRunInput(prepared);
+    // The run stops (and is recorded as failed) before the function's limit;
+    // the stream then ends with its RUN_ERROR.
+    const runDeadline = new AbortController();
+    const timer = setTimeout(
+      () => runDeadline.abort(RUN_ABORT.deadline),
+      Math.max(0, this.requestStartedAt + TUTOR_RUN_HARD_MS - Date.now()),
+    );
+    timer.unref?.();
+    let runId: string;
+    let ownsRun: boolean;
+    try {
+      const started = await startTutorRun(runInput, ownerId, { signal: runDeadline.signal, requestedAt: this.requestStartedAt });
+      runId = started.runId;
+      // Only the request that created the run executes it and may stop it by
+      // leaving or by its deadline. A repeated request for the run only
+      // watches it: the learner's own request may still be showing it.
+      ownsRun = started.created;
+      if (started.execution) {
+        keepAlive(executeWithRetries(started.execution, runId, ownerId, runDeadline.signal).finally(() => clearTimeout(timer)));
+      } else {
+        clearTimeout(timer);
+      }
+    } catch (error) {
+      clearTimeout(timer);
+      throw error;
+    }
+
+    // The learner left (tab closed, request aborted): nobody can see this run
+    // (there is no resume), so stop it rather than pay for it.
+    const requestSignal = this.requestSignal;
+    const cancelForGoneClient = () => {
+      keepAlive(cancelTutorRun(runId, ownerId).catch((error) => {
+        console.error("[copilotkit] tutor run cancel failed", error instanceof Error ? error.message : error);
+      }));
+    };
+    if (ownsRun) {
+      if (requestSignal?.aborted) cancelForGoneClient();
+      else requestSignal?.addEventListener("abort", cancelForGoneClient, { once: true });
+    }
+    try {
+      for await (const event of streamTutorRunEvents(runId, ownerId, {
+        signal: stopStreaming,
+        deadlineAt: this.requestStartedAt + TUTOR_STREAM_DEADLINE_MS,
+        // A request that only watches ends its own stream at its deadline.
+        cancelOnDeadline: ownsRun,
+      })) {
+        emit(event);
+      }
+    } finally {
+      requestSignal?.removeEventListener("abort", cancelForGoneClient);
+    }
+  }
+}
+
+/** Run the tutor run to its end in this request, running it again here when
+ * a transient error requeued it (instead of waiting for the job executor). */
+async function executeWithRetries(execution: Promise<TutorRunOutcome>, runId: string, ownerId: string, signal: AbortSignal) {
+  try {
+    let outcome = await execution;
+    while (outcome === "queued" && !signal.aborted) {
+      const next = await resumeTutorRun(runId, ownerId, { signal });
+      if (!next) return;
+      outcome = await next;
+    }
+  } catch (error) {
+    // The run's lease expires and the job executor recovers it.
+    console.error("[copilotkit] tutor run retry failed", error instanceof Error ? error.message : error);
+  }
+}
+
+const RUN_START_ERRORS: Record<string, string> = {
+  agent_input_too_large: "This conversation is too long to continue. Start a new chat.",
+  run_id_conflict: "This message was already sent. Send it again to retry.",
+  owner_mismatch: "This message was already sent. Send it again to retry.",
+};
+
+function publicRunError(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  const known = typeof code === "string" ? RUN_START_ERRORS[code] : undefined;
+  if (!known) console.error("[copilotkit] tutor run failed", error instanceof Error ? error.message : error);
+  return { message: known ?? "The tutor could not answer. Please retry.", code: typeof code === "string" && known ? code : "tutor_unavailable" };
+}
+
+// CopilotKit's default runner keeps every thread's events in process memory,
+// keyed by the client's thread id and shared by all learners on a warm
+// instance; a second run of a thread there fails with "Thread already
+// running". Runs live in Postgres here, so this runner holds no state: run
+// streams this request's agent, connect has nothing to replay (the page
+// restores history from Postgres), and stop is handled by the route against
+// the run store.
+class RequestScopedRunner extends AgentRunner {
+  constructor(private readonly ownerId: string) {
+    super();
+  }
+
+  run({ agent, input }: AgentRunnerRunRequest): any {
+    return new Observable<any>((subscriber) => {
+      let ended = false;
+      agent
+        .runAgent(input, {
+          onEvent: ({ event }) => {
+            if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") ended = true;
+            subscriber.next(event);
+          },
+        })
+        .then(
+          () => subscriber.complete(),
+          (error) => {
+            if (!ended) subscriber.next({ type: "RUN_ERROR", ...publicRunError(error) });
+            subscriber.complete();
+          },
+        );
+      return () => (agent as unknown as PrimoriaTutorAgent).detach?.();
+    });
+  }
+
+  // The chat clears its messages before it connects: reconnecting replays the
+  // learner's saved conversation for the thread, which any instance can load.
+  connect({ threadId }: { threadId: string }): any {
+    return new Observable<any>((subscriber) => {
+      let closed = false;
+      loadThreadSnapshot(this.ownerId, threadId).then(
+        (messages) => {
+          if (closed) return;
+          for (const event of threadSnapshotEvents(threadId, messages)) subscriber.next(event);
+          subscriber.complete();
+        },
+        (error) => {
+          console.warn("[copilotkit] could not load the saved conversation", error instanceof Error ? error.message : error);
+          if (!closed) subscriber.complete();
+        },
+      );
+      return () => {
+        closed = true;
+      };
+    });
+  }
+
+  async isRunning() {
+    return false;
+  }
+
+  async stop() {
+    return false;
   }
 }
 
 export const POST = async (req: NextRequest) => {
-  const requestId = req.headers.get("x-request-id") ?? crypto.randomUUID();
+  // When the request reached the platform (the proxy stamps it): it orders a
+  // stop against the runs of the same chat, whichever instance starts first,
+  // and the run's deadlines count from it.
+  const requestStartedAt = parseRequestStart(req.headers.get(REQUEST_START_HEADER)) ?? Date.now();
   const { denied, user } = await requireAuthUser();
   if (denied) return denied;
   const ownerId = user?.id ?? "local-dev";
   const json = await readJsonBody(req);
-  if (exceedsAgentInputArrayLimit(json?.body)) return Response.json({ error: "agent_input_too_large" }, { status: 413 });
+  const method = isSingleRouteEnvelope(json?.body) ? json.body.method : null;
 
-  const [learnerProfile, learnerFacts, materialContext, preferences] = user?.id
-    ? await Promise.all([getLearnerProfile(user.id), listActiveFacts(user.id), materialContextFor(user.id, json?.body), getUserPreferences(user.id)])
+  // A stop is recorded in the run store: whichever instance executes the run
+  // sees it, and a run whose request is still being prepared is cancelled as
+  // soon as it is created.
+  if (method === "agent/stop") {
+    const threadId = json?.body?.params?.threadId;
+    if (typeof threadId !== "string" || !threadId) {
+      return Response.json({ error: "threadId is required" }, { status: 400 });
+    }
+    try {
+      await cancelTutorRunsForClientThread(ownerId, threadId, requestStartedAt);
+    } catch (error) {
+      console.error("[copilotkit] tutor stop failed", error instanceof Error ? error.message : error);
+      return Response.json({ error: "Failed to stop agent" }, { status: 503 });
+    }
+    return Response.json({
+      stopped: true,
+      interrupt: { type: "RUN_ERROR", message: "Run stopped by user", code: "STOPPED" },
+    });
+  }
+
+  // The browser's single-endpoint transport wraps the run input in an envelope.
+  // CopilotKit parses the AG-UI input of both run and connect, so both are
+  // bounded before it does.
+  const envelopeInput = method === "agent/run" || method === "agent/connect" ? runInputOf(json?.body) : null;
+  if (exceedsAgentInputArrayLimit(envelopeInput)) return Response.json({ error: "agent_input_too_large" }, { status: 413 });
+  const runInput = method === "agent/run" ? envelopeInput : null;
+
+  // Learner context, material retrieval and attachments only matter to a run.
+  const [learnerProfile, learnerFacts, materialContext, preferences] = user?.id && runInput
+    ? await Promise.all([getLearnerProfile(user.id), listActiveFacts(user.id), materialContextFor(user.id, runInput), getUserPreferences(user.id)])
     : [null, [] as LearnerFact[], "", { contentLanguage: "auto" as const }];
-  const normalizedRequest = json ? await requestWithNormalizedAttachments(req, json.body) : req;
-  const primoriaAgent = new PrimoriaHttpAgent({
-    url: agentRuntimeUrl,
+
+  let normalizedRequest: NextRequest = req;
+  if (json && runInput && Array.isArray(runInput.messages)) {
+    try {
+      normalizedRequest = await requestWithNormalizedAttachments(req, json.body, runInput.messages, ownerId);
+    } catch (error) {
+      if (error instanceof ExpandedInputTooLargeError) {
+        return Response.json(
+          { error: "This conversation is too large to send. Start a new chat, or send fewer or smaller files.", code: "agent_input_too_large" },
+          { status: 413 },
+        );
+      }
+      // Attachment limits and unsupported types: the learner can fix these.
+      const message = error instanceof Error ? error.message : "The attachments could not be read.";
+      return Response.json({ error: message, code: "invalid_attachment" }, { status: 400 });
+    }
+  }
+  const primoriaAgent = new PrimoriaTutorAgent({
+    url: "inline://primoria-tutor",
     agentId: "primoria_tutor",
-    runtimeBaseUrl: agentRuntimeBaseUrl,
     ownerId,
     learnerProfile,
     learnerFacts,
     materialContext,
     contentLanguage: preferences.contentLanguage,
-    headers: {
-      "x-request-id": requestId,
-      "x-primoria-agent-token": getAgentInternalToken(),
-      "x-primoria-owner-id": ownerId,
-    },
+    requestStartedAt,
+    requestSignal: req.signal,
   });
 
   const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
@@ -290,6 +522,7 @@ export const POST = async (req: NextRequest) => {
       agents: {
         primoria_tutor: primoriaAgent as any,
       },
+      runner: new RequestScopedRunner(ownerId),
     }),
   });
   const response = await handleRequest(normalizedRequest);
@@ -329,17 +562,21 @@ async function readJsonBody(req: NextRequest): Promise<{ body: any } | null> {
   }
 }
 
-async function requestWithNormalizedAttachments(req: NextRequest, body: any) {
-  const messages = await normalizeCopilotMessagesWithAttachments(body?.messages, settingsFromEnvironment());
+class ExpandedInputTooLargeError extends Error {}
+
+async function requestWithNormalizedAttachments(req: NextRequest, body: unknown, runMessages: unknown[], ownerId: string) {
+  const messages = await normalizeCopilotMessagesWithAttachments(runMessages as never, tutorModelSettings(), { ownerId });
+  const expanded = JSON.stringify(withRunMessages(body, messages));
+  if (expanded.length > MAX_EXPANDED_RUN_INPUT_CHARS) throw new ExpandedInputTooLargeError();
   const headers = new Headers(req.headers);
   headers.set("content-type", "application/json");
+  headers.delete("content-length");
 
   return new NextRequest(req.url, {
     method: req.method,
     headers,
-    body: JSON.stringify({
-      ...body,
-      messages,
-    }),
+    body: expanded,
+    // CopilotKit stops streaming when the learner disconnects.
+    signal: req.signal,
   });
 }

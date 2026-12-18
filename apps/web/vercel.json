@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "fluid": true,
+  "regions": ["sin1"],
+  "crons": [
+    { "path": "/api/internal/jobs/sweep", "schedule": "0 19 * * *" }
+  ]
+}

@@ -2,6 +2,7 @@ import type { CourseBlock } from "./types";
 import { MERMAID_RUNTIME_VERSION } from "../mermaid-runtime";
 import { mermaidParserWorkerClient } from "./mermaid-parser-worker-client";
 import { parseInteractivePayload } from "../interactive/payload";
+import { BudgetExhaustedError, isBudgetExhaustedError, isBudgetStop } from "../runtime/budget";
 
 const MAX_MERMAID_DEFINITION_LENGTH = 50_000;
 
@@ -32,6 +33,9 @@ export async function assertValidMermaidDefinition(definition: string): Promise<
   try {
     await mermaidParserWorkerClient.parse(trimmed);
   } catch (error) {
+    // Running out of time says nothing about the syntax: the caller yields and
+    // retries instead of asking for a rewrite of a valid diagram.
+    if (isBudgetStop(error)) throw isBudgetExhaustedError(error) ? error : new BudgetExhaustedError();
     throw new InvalidMermaidDefinitionError(conciseDiagnostic(error));
   }
 }

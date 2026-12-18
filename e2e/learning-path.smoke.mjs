@@ -113,23 +113,16 @@ async function verifyRecommendationResolved() {
   }
 }
 
+// No worker processes: as on Vercel, enqueueing a job kicks the app's own
+// job executor route (/api/internal/jobs/run) over loopback.
 const server = spawn("pnpm", ["--filter", "@primoria/web", process.env.REGRESSION_WEB_MODE === "production" ? "start" : "dev"], {
   cwd: process.cwd(),
-  env: { ...process.env, PORT },
+  env: { ...process.env, PORT, PRIMORIA_INTERNAL_SECRET: process.env.PRIMORIA_INTERNAL_SECRET || "learning-path-smoke-internal-secret-0123456789" },
   stdio: ["ignore", "pipe", "pipe"],
   detached: process.platform !== "win32",
 });
 server.stdout.on("data", (chunk) => process.stdout.write(`[next] ${chunk}`));
 server.stderr.on("data", (chunk) => process.stderr.write(`[next:err] ${chunk}`));
-
-const progressWorker = spawn("pnpm", ["--filter", "@primoria/web", "worker:learning-progress"], {
-  cwd: process.cwd(),
-  env: { ...process.env },
-  stdio: ["ignore", "pipe", "pipe"],
-  detached: process.platform !== "win32",
-});
-progressWorker.stdout.on("data", (chunk) => process.stdout.write(`[progress] ${chunk}`));
-progressWorker.stderr.on("data", (chunk) => process.stderr.write(`[progress:err] ${chunk}`));
 
 let browser;
 let page;
@@ -199,8 +192,6 @@ try {
     }
   };
   signalProcess(server, "SIGTERM");
-  signalProcess(progressWorker, "SIGTERM");
   await delay(1_000);
   if (server.exitCode === null) signalProcess(server, "SIGKILL");
-  if (progressWorker.exitCode === null) signalProcess(progressWorker, "SIGKILL");
 }

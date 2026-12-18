@@ -11,7 +11,7 @@ import { DOCX_MIME_TYPE, extractDocxText, extractPdfText, fileExtension } from "
 export const MAX_ATTACHMENT_COUNT = 5;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-const MAX_CHARS_PER_DOCUMENT = 12_000;
+export const MAX_CHARS_PER_DOCUMENT = 12_000;
 const MAX_TOTAL_DOCUMENT_CHARS = 30_000;
 
 export const ACCEPTED_ATTACHMENT_TYPES = [
@@ -65,7 +65,7 @@ export type ProcessedAttachment =
       truncated: boolean;
     });
 
-function isSupportedAttachment(attachment: ChatAttachment) {
+export function isSupportedAttachment(attachment: Pick<ChatAttachment, "type" | "mimeType">) {
   if (attachment.type === "image") return IMAGE_MIME_TYPES.has(attachment.mimeType);
   return DOCUMENT_MIME_TYPES.has(attachment.mimeType);
 }
@@ -78,19 +78,45 @@ function cleanBase64Text(value: string) {
   return value.includes(",") ? value.slice(value.indexOf(",") + 1) : value;
 }
 
-async function extractDocumentText(attachment: ChatAttachment, buffer: Buffer) {
+/** Text Postgres can store and JSON can carry: no NUL characters, no lone
+ * surrogate halves (jsonb rejects both, which would fail every later turn
+ * that still carries the file). */
+export function storableText(text: string): string {
+  return text.replace(/\u0000/g, "").toWellFormed();
+}
+
+/** The first `max` characters, never ending in half a surrogate pair. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const clipped = text.slice(0, Math.max(0, max));
+  const last = clipped.charCodeAt(clipped.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? clipped.slice(0, -1) : clipped;
+}
+
+/** Plain text in UTF-8, or UTF-16 when it starts with a byte-order mark. */
+function decodeTextFile(buffer: Buffer): string {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.subarray(2).toString("utf16le");
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const swapped = Buffer.from(buffer.subarray(2));
+    swapped.swap16();
+    return swapped.toString("utf16le");
+  }
+  return buffer.toString("utf8");
+}
+
+export async function extractDocumentText(attachment: Pick<ChatAttachment, "name" | "mimeType">, buffer: Buffer) {
   const ext = fileExtension(attachment.name);
 
   if (attachment.mimeType.startsWith("text/") || ext === "txt" || ext === "md" || ext === "markdown") {
-    return buffer.toString("utf8");
+    return storableText(decodeTextFile(buffer));
   }
 
   if (attachment.mimeType === "application/pdf" || ext === "pdf") {
-    return (await extractPdfText(buffer)).text;
+    return storableText((await extractPdfText(buffer)).text);
   }
 
   if (attachment.mimeType === DOCX_MIME_TYPE || ext === "docx") {
-    return extractDocxText(buffer);
+    return storableText(await extractDocxText(buffer));
   }
 
   return "";
@@ -169,16 +195,31 @@ export async function processAttachments(
 }
 
 export function buildAttachmentContext(processed: ProcessedAttachment[]) {
+  return buildAttachmentContextWithin(processed, MAX_TOTAL_DOCUMENT_CHARS).text;
+}
+
+/** The document context for one message, using at most `maxChars` of
+ * extracted text (and never more than one message's share). */
+export function buildAttachmentContextWithin(
+  processed: ProcessedAttachment[],
+  maxChars: number,
+): { text: string; usedChars: number; omitted: string[] } {
   const documentParts: string[] = [];
-  let remaining = MAX_TOTAL_DOCUMENT_CHARS;
+  const omitted: string[] = [];
+  let remaining = Math.max(0, Math.min(MAX_TOTAL_DOCUMENT_CHARS, maxChars));
+  let usedChars = 0;
 
   for (const attachment of processed) {
     if (attachment.kind !== "document") continue;
-    if (remaining <= 0) break;
+    if (remaining <= 0) {
+      omitted.push(attachment.name);
+      continue;
+    }
 
     const source = attachment.text || "[No extractable text was found.]";
-    const clipped = source.slice(0, Math.min(MAX_CHARS_PER_DOCUMENT, remaining));
+    const clipped = clipText(source, Math.min(MAX_CHARS_PER_DOCUMENT, remaining));
     remaining -= clipped.length;
+    usedChars += clipped.length;
     const truncated = attachment.truncated || clipped.length < source.length;
     documentParts.push(
       [
@@ -194,8 +235,12 @@ export function buildAttachmentContext(processed: ProcessedAttachment[]) {
     );
   }
 
-  if (documentParts.length === 0) return "";
-  return `Uploaded document context:\n\n${documentParts.map((part, index) => `--- Attachment ${index + 1} ---\n${part}`).join("\n\n")}`;
+  if (documentParts.length === 0) return { text: "", usedChars, omitted };
+  return {
+    text: `Uploaded document context:\n\n${documentParts.map((part, index) => `--- Attachment ${index + 1} ---\n${part}`).join("\n\n")}`,
+    usedChars,
+    omitted,
+  };
 }
 
 export function applyAttachmentsToLatestUserMessage<T extends { role: string; content: string | MessageContentPart[] }>(

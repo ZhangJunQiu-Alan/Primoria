@@ -93,7 +93,7 @@ describe("invokeJson deadline contract", () => {
 
     await invokeJson({ system: "s", user: "u", maxTokens: 8192 });
 
-    expect(mockState.createTutorModel).toHaveBeenCalledWith({}, { streaming: false, maxTokens: 8192 });
+    expect(mockState.createTutorModel).toHaveBeenCalledWith({}, { streaming: false, maxTokens: 8192, timeoutMs: 90_000 });
   });
 
   it("gives the fallback only the remaining budget, not a fresh timeout", async () => {
@@ -139,6 +139,38 @@ describe("invokeJson deadline contract", () => {
 
     expect(await outcome).toBeInstanceOf(ModelJsonTimeoutError);
     expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it("reports a deadline the execution budget imposed as a budget stop, not a timeout", async () => {
+    const invoke = hangUntilAbort();
+    const { model } = makeModel({ invoke });
+    mockState.createTutorModel.mockReturnValue(model);
+    const { invokeJson, ModelJsonTimeoutError } = await loadInvokeJson();
+    const { createExecutionBudget, isBudgetExhaustedError, runWithBudget } = await import("../src/lib/runtime/budget");
+
+    // 8 s of budget left, 90 s asked for: the call is clamped to the budget.
+    const budget = createExecutionBudget({ softMs: 6_000, hardMs: 8_000 });
+    const outcome = runWithBudget(budget, () => invokeJson({ system: "s", user: "u", timeoutMs: 90_000 })).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(8_000);
+    const error = await outcome;
+    budget.dispose();
+
+    expect(isBudgetExhaustedError(error)).toBe(true);
+    expect(error).not.toBeInstanceOf(ModelJsonTimeoutError);
+    expect(mockState.createTutorModel).toHaveBeenCalledWith({}, expect.objectContaining({ timeoutMs: 8_000 }));
+  });
+
+  it("does not start a call the budget has no room for", async () => {
+    const { invokeJson } = await loadInvokeJson();
+    const { createExecutionBudget, isBudgetExhaustedError, runWithBudget } = await import("../src/lib/runtime/budget");
+    const budget = createExecutionBudget({ softMs: 1_000, hardMs: 2_000 });
+    const error = await runWithBudget(budget, () => invokeJson({ system: "s", user: "u", timeoutMs: 90_000 })).catch((e: unknown) => e);
+    budget.dispose();
+    expect(isBudgetExhaustedError(error)).toBe(true);
+    expect(mockState.createTutorModel).not.toHaveBeenCalled();
   });
 
   it("propagates the caller's AbortSignal to the request", async () => {

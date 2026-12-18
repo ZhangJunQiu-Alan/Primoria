@@ -5,11 +5,16 @@ import { materialDigest, MaterialInputError, prepareMaterial, type MaterialInput
 import { MAX_MATERIAL_FILE_BYTES, MAX_MATERIALS_PER_OWNER } from "@/lib/materials/limits";
 import { ensureUnsortedFolder, getFolder } from "@/lib/materials/folders";
 import { scheduleMaterialIndexing } from "@/lib/materials/semantic-index";
-import { countMaterials, findMaterialByDigest, insertMaterial, listMaterials } from "@/lib/materials/store";
+import { countMaterials, findMaterialByDigest, insertMaterial, listMaterials, MaterialFolderGoneError } from "@/lib/materials/store";
 import { MATERIAL_ROLES, type MaterialRole } from "@/lib/materials/types";
+import { isUploadReference } from "@/lib/uploads/limits";
+import { takeUpload, UploadError } from "@/lib/uploads/parts";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 // Multipart framing around one file; anything larger than file + slack is
 // rejected before the body is parsed.
@@ -25,7 +30,7 @@ const INPUT_ERROR_STATUS: Record<MaterialInputErrorCode, number> = {
   too_long: 413,
 };
 
-export async function GET() {
+async function handleGet() {
   const { denied, user } = await requireConfiguredAuthUser("materials");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -36,37 +41,69 @@ export async function GET() {
   }
 }
 
-// Upload one material (multipart field "file", optional "folderId" and "role";
-// default: the unsorted inbox, as a lecture). Text is extracted and chunked
-// synchronously; only the text is stored, never the original bytes.
-export async function POST(request: Request) {
-  const { denied, user } = await requireConfiguredAuthUser("materials");
-  if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+type IncomingMaterial = {
+  fileName: string;
+  mimeType: string;
+  folderField: string | null;
+  roleField: string | null;
+  readBytes: () => Promise<Uint8Array>;
+};
 
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (declaredLength > MAX_MATERIAL_FILE_BYTES + MULTIPART_SLACK_BYTES) {
-    return NextResponse.json({ error: "The file is larger than the 8 MB limit.", code: "file_too_large" }, { status: 413 });
+const TOO_LARGE = { error: "The file is larger than the 8 MB limit.", code: "file_too_large" } as const;
+
+/** Either a JSON body naming a finished part upload (the browser's path: each
+ * part fits the function body limit) or a multipart body with the file. */
+async function readIncomingMaterial(request: Request, ownerId: string): Promise<IncomingMaterial | Response> {
+  if (request.headers.get("content-type")?.includes("application/json")) {
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || !isUploadReference(body.upload) || typeof body.fileName !== "string") {
+      return NextResponse.json({ error: "Expected an upload and a file name.", code: "invalid_upload" }, { status: 400 });
+    }
+    const upload = body.upload;
+    return {
+      fileName: body.fileName.slice(0, 255),
+      mimeType: typeof body.mimeType === "string" ? body.mimeType : "",
+      folderField: typeof body.folderId === "string" ? body.folderId : null,
+      roleField: typeof body.role === "string" ? body.role : null,
+      readBytes: () => takeUpload(ownerId, upload),
+    };
   }
 
-  let file: File;
-  let folderField: string | null;
-  let roleField: string | null;
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (declaredLength > MAX_MATERIAL_FILE_BYTES + MULTIPART_SLACK_BYTES) return NextResponse.json(TOO_LARGE, { status: 413 });
   try {
     const form = await request.formData();
     const entry = form.get("file");
     if (!(entry instanceof File)) throw new Error("missing file field");
-    file = entry;
-    folderField = typeof form.get("folderId") === "string" ? String(form.get("folderId")) : null;
-    roleField = typeof form.get("role") === "string" ? String(form.get("role")) : null;
+    return {
+      fileName: entry.name,
+      mimeType: entry.type,
+      folderField: typeof form.get("folderId") === "string" ? String(form.get("folderId")) : null,
+      roleField: typeof form.get("role") === "string" ? String(form.get("role")) : null,
+      readBytes: async () => new Uint8Array(await entry.arrayBuffer()),
+    };
   } catch {
     return NextResponse.json({ error: "Expected a multipart upload with one file.", code: "invalid_upload" }, { status: 400 });
   }
+}
+
+// Upload one material (optional "folderId" and "role"; default: the unsorted
+// inbox, as a lecture). Text is extracted and chunked synchronously; only the
+// text is stored, never the original bytes.
+async function handlePost(request: Request) {
+  const { denied, user } = await requireConfiguredAuthUser("materials");
+  if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const incoming = await readIncomingMaterial(request, user.id);
+  if (incoming instanceof Response) return incoming;
+  const { folderField, roleField } = incoming;
   if (roleField !== null && !MATERIAL_ROLES.includes(roleField as MaterialRole)) {
     return NextResponse.json({ error: "Unknown material role.", code: "invalid_role" }, { status: 400 });
   }
 
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = await incoming.readBytes();
+    if (bytes.byteLength > MAX_MATERIAL_FILE_BYTES) return NextResponse.json(TOO_LARGE, { status: 413 });
     if ((await countMaterials(user.id)) >= MAX_MATERIALS_PER_OWNER) {
       // Re-uploading a stored file stays idempotent at the cap (and retries
       // its indexing), without extracting it again.
@@ -80,7 +117,7 @@ export async function POST(request: Request) {
         { status: 409 },
       );
     }
-    const prepared = await prepareMaterial({ fileName: file.name, mimeType: file.type, bytes });
+    const prepared = await prepareMaterial({ fileName: incoming.fileName, mimeType: incoming.mimeType, bytes });
     const folder = folderField ? await getFolder(user.id, folderField) : await ensureUnsortedFolder(user.id);
     if (!folder) return NextResponse.json({ error: "Folder not found" }, { status: 404 });
     const { material, duplicate } = await insertMaterial(user.id, prepared, {
@@ -95,7 +132,15 @@ export async function POST(request: Request) {
     if (error instanceof MaterialInputError) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: INPUT_ERROR_STATUS[error.code] });
     }
+    if (error instanceof UploadError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
+    if (error instanceof MaterialFolderGoneError) return NextResponse.json({ error: "Folder not found" }, { status: 404 });
     console.error("[materials] upload failed", error);
     return NextResponse.json({ error: "Upload failed. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const GET = withRequestBudget(handleGet);
+export const POST = withRequestBudget(handlePost);

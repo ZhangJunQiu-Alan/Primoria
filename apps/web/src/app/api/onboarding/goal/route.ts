@@ -1,6 +1,7 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { runAfterResponse } from "@/lib/runtime/background";
 import { requireAuthUser } from "@/lib/auth/guard";
 import { resolveLearnerCurriculumContext } from "@/lib/knowledge-graph/curriculum-routing";
 import { logKnowledgeGraphError, toSafeKnowledgeGraphError } from "@/lib/knowledge-graph/errors";
@@ -23,9 +24,12 @@ import {
   savePositionedLearningGoalIfPending,
   skipLearningGoal,
 } from "@/lib/learner-profile/store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   learningGoal: z.string().trim().min(1).max(300).optional(),
@@ -95,7 +99,7 @@ async function positionLearningGoalInBackground(ownerId: string, learningGoal: s
   }
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const timing = createServerTiming();
   const respond = (body: unknown, init?: { status?: number }) => {
     timing.log("onboarding/goal");
@@ -124,7 +128,9 @@ export async function POST(request: Request) {
       await timing.time("sync_fact", () =>
         syncOnboardingFact(user.id, { kind: "learning_goal", value: body.learningGoal! }),
       );
-      after(() => positionLearningGoalInBackground(user.id, body.learningGoal!, attemptId));
+      runAfterResponse("onboarding.goal_positioning", () =>
+        positionLearningGoalInBackground(user.id, body.learningGoal!, attemptId),
+      );
       return respond({ ...(await timing.time("state", () => getLearnerOnboardingState(user.id))), profile });
     }
 
@@ -179,3 +185,6 @@ export async function POST(request: Request) {
     return respond({ error: safe.message, code: safe.code }, { status: safe.status });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

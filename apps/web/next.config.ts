@@ -25,6 +25,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR,
   devIndicators: false,
   serverExternalPackages: [
+    "jsdom",
     "pdf-parse",
     "@napi-rs/canvas",
     "shiki",
@@ -35,6 +36,16 @@ const nextConfig: NextConfig = {
   ],
   turbopack: {
     root: path.join(process.cwd(), "../.."),
+  },
+  // Files read at run time by path rather than imported: Next's tracer cannot
+  // see them, so ship them with every server function explicitly.
+  outputFileTracingRoot: path.join(process.cwd(), "../.."),
+  outputFileTracingIncludes: {
+    "/**": [
+      "../../node_modules/.pnpm/pdf-parse@*/node_modules/pdf-parse/dist/worker/**",
+      // Tutor skills, read from disk at run time (apps/agent/src/skills-dir.mjs).
+      "../agent/skills/**",
+    ],
   },
   async headers() {
     return [

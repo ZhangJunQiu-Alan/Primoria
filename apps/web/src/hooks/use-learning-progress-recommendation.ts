@@ -51,6 +51,13 @@ export function useLearningProgressRecommendation(courseId: string | null | unde
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ action }),
         });
+        if (res.status === 404 || res.status === 409) {
+          // Already resolved, or retired because its lesson or topic is gone:
+          // nothing to act on any more.
+          setRecommendations((prev) => prev.filter((r) => r.id !== jobId));
+          void refresh();
+          return null;
+        }
         if (!res.ok) {
           setResolveError(true);
           return null;
@@ -67,7 +74,7 @@ export function useLearningProgressRecommendation(courseId: string | null | unde
         setResolving(false);
       }
     },
-    [courseId],
+    [courseId, refresh],
   );
 
   return { pending, recommendations, resolving, resolveError, refresh, resolve };

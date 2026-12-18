@@ -1,0 +1,1 @@
+ALTER TABLE "lesson_generation_checkpoints" ADD COLUMN "grounding" text;

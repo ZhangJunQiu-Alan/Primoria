@@ -6,11 +6,14 @@ import {
 } from "@/lib/learner-profile/onboarding-course-build";
 import { buildOnboardingCourseIfReady } from "@/lib/learner-profile/onboarding-course-readiness";
 import { getLearnerOnboardingState, getLearnerProfile } from "@/lib/learner-profile/store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
-export async function POST() {
+async function handlePost() {
   const { denied, user } = await requireAuthUser();
   if (denied) return denied;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,3 +40,6 @@ export async function POST() {
     );
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

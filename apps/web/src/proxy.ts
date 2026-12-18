@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/auth/constants";
 import { validateRequestOrigin } from "@/lib/auth/origin";
 import { LOGIN_PATH, isPublicPath } from "@/lib/auth/routes";
+import { REQUEST_START_HEADER } from "@/lib/runtime/request-start";
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
 
@@ -13,6 +14,8 @@ function requestIdFor(request: NextRequest) {
 function continueWithRequestId(request: NextRequest, requestId: string) {
   const headers = new Headers(request.headers);
   headers.set("x-request-id", requestId);
+  // Overwrites any client value: routes measure their time limit from here.
+  headers.set(REQUEST_START_HEADER, String(Date.now()));
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("x-request-id", requestId);
   return response;

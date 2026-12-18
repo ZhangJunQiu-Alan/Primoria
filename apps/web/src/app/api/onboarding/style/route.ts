@@ -8,16 +8,19 @@ import {
 import { buildOnboardingCourseIfReady } from "@/lib/learner-profile/onboarding-course-readiness";
 import { getLearnerOnboardingState, saveTutorStyle, skipTutorStyle } from "@/lib/learner-profile/store";
 import { isTutorStyle } from "@/lib/learner-profile/types";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   tutorStyle: z.string().optional(),
   skip: z.boolean().optional(),
 }).strict();
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const { denied, user } = await requireAuthUser();
   if (denied) return denied;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -46,3 +49,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not save your tutor style right now. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

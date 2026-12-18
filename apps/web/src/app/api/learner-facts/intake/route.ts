@@ -7,13 +7,16 @@ import {
   getProfileFactIntakeJob,
   ProfileFactIntakeBusyError,
 } from "@/lib/learner-facts/intake-jobs";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({ text: z.string().trim().min(2).max(2_000) }).strict();
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const { denied, user } = await requireConfiguredAuthUser("learner-facts-intake");
   if (denied) return denied;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,7 +40,7 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { denied, user } = await requireConfiguredAuthUser("learner-facts-intake");
   if (denied) return denied;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -52,3 +55,7 @@ export async function GET(request: Request) {
     error: job.status === "failed" ? "Fact extraction could not be completed." : null,
   });
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);
+export const GET = withRequestBudget(handleGet);

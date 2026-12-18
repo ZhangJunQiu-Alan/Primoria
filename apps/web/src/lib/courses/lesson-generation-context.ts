@@ -9,9 +9,13 @@ import { PLANNER_FACT_CATEGORIES, type FactCategory, type KnowledgeBackground, t
 import { listConceptMasteryByOwner } from "../mastery/owner-store";
 import type { MasteryStatus } from "../mastery/store";
 import { getMaterialGraph, type MaterialGraphRecord } from "../materials/material-graph-store";
+import { folderGraphTeachable } from "../materials/folder-graph-teachable";
+import { getDb } from "../db/client";
 import { loadLessonSourceExcerpts } from "../materials/grounding";
 import { isMaterialGraphId } from "../materials/types";
 import { resolveCourseTopicGraph } from "./course-graph";
+import { staleTopicAnchor } from "./lesson-anchor";
+import { lessonConceptsIn, materialGroundingKey, STATIC_GROUNDING } from "./lesson-grounding";
 import { courseIntakeTeachingContext } from "./course-intake-store";
 
 const MAX_PLANNER_FACTS = 8;
@@ -53,6 +57,8 @@ export type LessonGenerationContext = {
   course: Course;
   lesson: Lesson;
   kg: CourseContext;
+  /** See lesson-grounding.ts; absent reads as STATIC_GROUNDING. */
+  groundingKey?: string;
 };
 
 function toContextTopic(topicId: string, name: string, concepts: CourseContextTopic["concepts"]): CourseContextTopic {
@@ -90,7 +96,25 @@ function withPrereqReason(
   });
 }
 
+/** The context is read in steps (course and lesson, graph, sources). A folder
+ * rebuild committing between them can pair a lesson anchor from one graph
+ * revision with the graph or sources of the next, so a context error is read
+ * once more from scratch before it counts as permanent (a lesson that is
+ * really unteachable fails the same way twice). */
 export async function loadLessonGenerationContext(input: {
+  ownerId: string;
+  courseId: string;
+  lessonId: string;
+}): Promise<LessonGenerationContext> {
+  try {
+    return await loadLessonGenerationContextOnce(input);
+  } catch (error) {
+    if (!(error instanceof ContextError)) throw error;
+    return loadLessonGenerationContextOnce(input);
+  }
+}
+
+async function loadLessonGenerationContextOnce(input: {
   ownerId: string;
   courseId: string;
   lessonId: string;
@@ -116,6 +140,11 @@ export async function loadLessonGenerationContext(input: {
   let graph: TopicGraph | null;
   if (isMaterialGraphId(graphId)) {
     materialGraph = await getMaterialGraph(graphId, ownerId);
+    // A folder graph kept only so generated lessons resolve teaches nothing
+    // new (a job queued before its folder's last lecture went).
+    if (materialGraph && !(await folderGraphTeachable(getDb(), materialGraph))) {
+      throw new ContextError(`material graph ${graphId} has no file left to teach from`);
+    }
     graph = materialGraph?.graph ?? null;
   } else {
     graph = await resolveCourseTopicGraph(graphId, ownerId);
@@ -125,6 +154,9 @@ export async function loadLessonGenerationContext(input: {
   const orderedTopics = [...graph.topics].sort((a, b) => a.defaultOrder - b.defaultOrder);
   const topic = orderedTopics.find((entry) => entry.topicId === topicId);
   if (!topic) throw new ContextError(`topic ${topicId} not found in graph ${graphId}`);
+  if (materialGraph && staleTopicAnchor(graph, lesson)) {
+    throw new ContextError(`lesson ${lessonId} is anchored to ${topicId}, but its first concept is taught elsewhere in graph ${graphId}`);
+  }
   if ((topic.conceptIds?.length ?? 0) < 1) {
     throw new ContextError(`topic ${topicId} has no concepts to teach`);
   }
@@ -151,13 +183,8 @@ export async function loadLessonGenerationContext(input: {
   // Concept-frontier lessons teach a concept subset (lesson.conceptIds); legacy /
   // freeform lessons carry none and fall back to the whole authored topic. The
   // "next" preview follows the next planned lesson, not the next authored topic.
-  const conceptById = new Map<string, TopicConcept>();
-  for (const t of graph.topics) for (const c of t.conceptIds) conceptById.set(c.conceptId, c);
-  const resolveLessonConcepts = (conceptIds: string[] | undefined, fallbackTopicId: string | null | undefined): TopicConcept[] => {
-    const resolved = (conceptIds ?? []).map((id) => conceptById.get(id)).filter((c): c is TopicConcept => Boolean(c));
-    if (resolved.length > 0) return resolved;
-    return graph.topics.find((t) => t.topicId === fallbackTopicId)?.conceptIds ?? [];
-  };
+  const resolveLessonConcepts = (conceptIds: string[] | undefined, fallbackTopicId: string | null | undefined): TopicConcept[] =>
+    lessonConceptsIn(graph, conceptIds, fallbackTopicId);
 
   const orderedLessons = [...course.lessons].sort((a, b) => a.sortKey - b.sortKey);
   const nextLesson = orderedLessons.find((entry) => entry.sortKey > lesson.sortKey) ?? null;
@@ -191,7 +218,8 @@ export async function loadLessonGenerationContext(input: {
   };
 
   if (course.scopeKey?.includes(":prep:")) kg.preparationContext = await courseIntakeTeachingContext(ownerId, courseId);
-  return { course, lesson, kg };
+  const groundingKey = materialGraph ? materialGroundingKey(materialGraph, lesson) : STATIC_GROUNDING;
+  return { course, lesson, kg, groundingKey };
 }
 
 // A material lesson without its source text would silently become a generic

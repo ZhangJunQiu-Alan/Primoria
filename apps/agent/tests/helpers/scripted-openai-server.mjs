@@ -179,6 +179,18 @@ export async function startScriptedOpenAIServer() {
       return;
     }
 
+    if (system.includes("You name lessons in a course outline")) {
+      const lessons = [...messageContent(body, "user").matchAll(/^(\d+)\. concepts: (.+?) — /gm)];
+      jsonResponse(response, body, {
+        items: lessons.map(([, order, concepts]) => ({
+          order: Number(order),
+          title: `Working with ${concepts}`.slice(0, 60),
+          description: `Explain and apply ${concepts} in a short worked example.`.slice(0, 140),
+        })),
+      });
+      return;
+    }
+
     if (system.includes("Lesson Planner")) {
       jsonResponse(response, body, lessonPlan(body));
       return;
@@ -198,6 +210,22 @@ export async function startScriptedOpenAIServer() {
         return;
       }
       textResponse(response, "recovered after retry");
+      return;
+    }
+
+    if (text.includes("SLOW_STREAM_MARKER")) {
+      // Streams one chunk, then holds the response open until the client
+      // aborts (a stop must not wait for the model).
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      streamChunk(response, {
+        id: "scripted-slow",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "test",
+        choices: [{ index: 0, delta: { role: "assistant", content: "thinking slowly" }, finish_reason: null }],
+      });
+      const timer = setTimeout(() => response.end(), 60_000);
+      response.on("close", () => clearTimeout(timer));
       return;
     }
 

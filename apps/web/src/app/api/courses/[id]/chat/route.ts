@@ -12,6 +12,12 @@ import {
   searchCourseMemory,
 } from "@primoria/memory";
 import { requireAuthUser } from "@/lib/auth/guard";
+import { runAfterResponse } from "@/lib/runtime/background";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
+import { isBudgetStop, withBudgetSignal } from "@/lib/runtime/budget";
+
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const RequestSchema = z.object({
   message: z.string().min(1),
@@ -66,7 +72,7 @@ function messageContentToString(content: unknown): string {
   return String(content ?? "");
 }
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -133,11 +139,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         role: "user",
         content: userContent,
       },
-    ]);
+    ], { signal: withBudgetSignal() });
     const reply = messageContentToString(result.content).trim();
     if (user) {
-      void recordCourseInteraction(memoryProvider, {
-        userId: user.id,
+      // A detached promise may be frozen with the instance once the response
+      // is sent; after() keeps the function alive until the write finishes.
+      const ownerId = user.id;
+      runAfterResponse("courses.chat_memory", () => recordCourseInteraction(memoryProvider, {
+        userId: ownerId,
         courseId: course.id,
         courseTitle: course.title,
         courseTopic: course.topic,
@@ -147,14 +156,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }, {
         user: body.message,
         assistant: reply,
-      }).catch((error: unknown) => {
-        console.error("[course/chat][memory]", error);
-      });
+      }));
     }
 
     return NextResponse.json({ reply });
   } catch (error) {
     console.error("[course/chat]", error);
+    if (isBudgetStop(error)) {
+      return NextResponse.json({ error: "The tutor took too long to respond. Please retry.", code: "timeout" }, { status: 504 });
+    }
     return NextResponse.json({ error: "Course chat failed. Please retry." }, { status: 500 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

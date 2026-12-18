@@ -4,8 +4,11 @@ import { z } from "zod";
 import { requireConfiguredAuthUser } from "@/lib/auth/guard";
 import { updateMaterialPlacement } from "@/lib/materials/folders";
 import { deleteMaterial } from "@/lib/materials/store";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const runtime = "nodejs";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 const PatchSchema = z
   .object({
@@ -16,7 +19,7 @@ const PatchSchema = z
   .refine((value) => value.folderId !== undefined || value.role !== undefined, "nothing to update");
 
 // Move a file to another of the owner's folders and/or change its role.
-export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handlePatch(request: Request, context: { params: Promise<{ id: string }> }) {
   const { denied, user } = await requireConfiguredAuthUser("materials");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -32,7 +35,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 }
 
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleDelete(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { denied, user } = await requireConfiguredAuthUser("materials");
   if (denied || !user) return denied ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await context.params;
@@ -53,3 +56,7 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
     return NextResponse.json({ error: "Delete failed. Please retry." }, { status: 503 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const PATCH = withRequestBudget(handlePatch);
+export const DELETE = withRequestBudget(handleDelete);

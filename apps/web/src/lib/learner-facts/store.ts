@@ -1,5 +1,5 @@
-import { and, desc, eq } from "drizzle-orm";
-import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { getDb, hasDatabaseUrl, type DbOrTx, type DbTransaction } from "../db/client";
 import { learnerFacts } from "../db/schema";
 import type {
   EducationCurriculum,
@@ -23,6 +23,22 @@ export type FactExtractionOp =
   | { op: "add"; text: string; category: FactCategory; confidence?: number | null; evidence: FactEvidence }
   | { op: "reinforce"; factId: string; confidence?: number | null; evidence: FactEvidence }
   | { op: "skip" };
+
+/** Every writer that reads a learner's facts and then writes from what it read
+ * (lesson extraction, profile intake, onboarding sync, manual add) takes this
+ * lock inside its transaction first, so two writers never plan from the same
+ * snapshot (lost evidence, duplicate facts). Take it after the writer's own
+ * job fence. */
+export async function lockOwnerFacts(tx: DbOrTx, ownerId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`primoria:facts:${ownerId}`}, 0))`);
+}
+
+function withOwnerFacts<T>(ownerId: string, work: (tx: DbTransaction) => Promise<T>): Promise<T> {
+  return getDb().transaction(async (tx) => {
+    await lockOwnerFacts(tx, ownerId);
+    return work(tx);
+  });
+}
 
 function randomId() {
   return `fact_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
@@ -122,12 +138,13 @@ export async function syncOnboardingFact(ownerId: string, input: OnboardingFactI
   if (!ownerId || !hasDatabaseUrl()) return;
   const sourceId = `onboarding:${input.kind}`;
   const descriptor = buildOnboardingFact(input);
-  const existing = await listAllFactsForExtraction(ownerId);
+  await withOwnerFacts(ownerId, async (tx) => {
+  const existing = await listAllFactsForExtraction(ownerId, tx);
   const sourced = existing.find((fact) => hasEvidenceSource(fact, sourceId));
 
   if (!descriptor) {
     if (sourced) {
-      await getDb()
+      await tx
         .update(learnerFacts)
         .set({ status: "dismissed", updatedAt: new Date() })
         .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, sourced.id)));
@@ -138,7 +155,7 @@ export async function syncOnboardingFact(ownerId: string, input: OnboardingFactI
   const now = new Date();
   const evidence: FactEvidence = { lessonId: null, eventIds: [descriptor.sourceId], at: now.toISOString(), source: "onboarding" };
   if (sourced) {
-    await getDb()
+    await tx
       .update(learnerFacts)
       .set({
         text: descriptor.text,
@@ -155,7 +172,7 @@ export async function syncOnboardingFact(ownerId: string, input: OnboardingFactI
     return;
   }
 
-  await getDb().insert(learnerFacts).values({
+  await tx.insert(learnerFacts).values({
     id: randomId(),
     ownerId,
     text: descriptor.text,
@@ -168,6 +185,7 @@ export async function syncOnboardingFact(ownerId: string, input: OnboardingFactI
     lastSeenAt: now,
     createdAt: now,
     updatedAt: now,
+  });
   });
 }
 
@@ -193,8 +211,15 @@ export type FactPlan = { mutations: FactMutation[]; added: number; reinforced: n
 //    normalized text; otherwise insert.
 //  - reinforce → skip if the fact is missing/dismissed, or already has evidence
 //    for this lessonId (re-run guard); otherwise bump occurrences + append.
-export function planFactMutations(existing: LearnerFact[], ops: FactExtractionOp[]): FactPlan {
+function sameWords(text: string) {
+  return text.trim().replace(/\s+/g, " ");
+}
+
+export function planFactMutations(existing: LearnerFact[], ops: FactExtractionOp[], seen?: LearnerFact[]): FactPlan {
   const byId = new Map(existing.map((f) => [f.id, f]));
+  // The facts the model was shown: a reinforcement applies only to a fact
+  // that still says what the model saw (the learner may have edited it).
+  const seenById = seen ? new Map(seen.map((f) => [f.id, f])) : null;
   // Track normalized text seen so duplicate adds within one batch also collapse.
   const seenNorm = new Map(existing.map((f) => [normalizeFactText(f.text), f] as const));
   const seenFacts = [...existing];
@@ -229,7 +254,12 @@ export function planFactMutations(existing: LearnerFact[], ops: FactExtractionOp
 
     // reinforce
     const target = byId.get(op.factId);
-    if (!target || target.status !== "active") {
+    const shown = seenById?.get(op.factId);
+    // Exact text (whitespace aside): a change of case can change the meaning
+    // (mW and MW), unlike the duplicate check above.
+    const changedSinceShown = seenById !== null
+      && (!shown || sameWords(shown.text) !== sameWords(target?.text ?? "") || shown.category !== target?.category);
+    if (!target || target.status !== "active" || changedSinceShown) {
       mutations.push({ kind: "skip" });
       skipped += 1;
       continue;
@@ -332,10 +362,10 @@ export async function applyFactPlan(executor: DbOrTx, ownerId: string, plan: Fac
 
 export async function dismissFact(ownerId: string, factId: string): Promise<void> {
   if (!ownerId || !hasDatabaseUrl()) return;
-  await getDb()
+  await withOwnerFacts(ownerId, (tx) => tx
     .update(learnerFacts)
     .set({ status: "dismissed", updatedAt: new Date() })
-    .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, factId)));
+    .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, factId))));
 }
 
 export async function addManualFact(ownerId: string, text: string, category: FactCategory): Promise<LearnerFact | null> {
@@ -343,11 +373,12 @@ export async function addManualFact(ownerId: string, text: string, category: Fac
   const cleanText = text.trim().replace(/\s+/g, " ");
   if (!cleanText) return null;
   const now = new Date();
-  const existing = await listAllFactsForExtraction(ownerId);
+  const factId = await withOwnerFacts(ownerId, async (tx) => {
+  const existing = await listAllFactsForExtraction(ownerId, tx);
   const same = existing.find((fact) => normalizeFactText(fact.text) === normalizeFactText(cleanText));
 
   if (same) {
-    await getDb()
+    await tx
       .update(learnerFacts)
       .set({
         text: cleanText,
@@ -358,13 +389,12 @@ export async function addManualFact(ownerId: string, text: string, category: Fac
         updatedAt: now,
       })
       .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, same.id)));
-    const refreshed = await listActiveFacts(ownerId);
-    return refreshed.find((fact) => fact.id === same.id) ?? null;
+    return same.id;
   }
 
   const id = randomId();
   const evidence: FactEvidence = { lessonId: null, eventIds: ["manual"], at: now.toISOString(), source: "manual" };
-  await getDb().insert(learnerFacts).values({
+  await tx.insert(learnerFacts).values({
     id,
     ownerId,
     text: cleanText,
@@ -378,15 +408,17 @@ export async function addManualFact(ownerId: string, text: string, category: Fac
     createdAt: now,
     updatedAt: now,
   });
+  return id;
+  });
   const refreshed = await listActiveFacts(ownerId);
-  return refreshed.find((fact) => fact.id === id) ?? null;
+  return refreshed.find((fact) => fact.id === factId) ?? null;
 }
 
 export async function updateFact(ownerId: string, factId: string, input: { text: string; category: FactCategory }): Promise<LearnerFact | null> {
   if (!ownerId || !hasDatabaseUrl()) return null;
   const cleanText = input.text.trim().replace(/\s+/g, " ");
   if (!cleanText) return null;
-  await getDb()
+  await withOwnerFacts(ownerId, (tx) => tx
     .update(learnerFacts)
     .set({
       text: cleanText,
@@ -394,7 +426,7 @@ export async function updateFact(ownerId: string, factId: string, input: { text:
       status: "active",
       updatedAt: new Date(),
     })
-    .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, factId)));
+    .where(and(eq(learnerFacts.ownerId, ownerId), eq(learnerFacts.id, factId))));
   const refreshed = await listActiveFacts(ownerId);
   return refreshed.find((fact) => fact.id === factId) ?? null;
 }
@@ -410,8 +442,10 @@ export async function applyExtractionResult(
 ): Promise<{ added: number; reinforced: number; skipped: number }> {
   if (!ownerId || !hasDatabaseUrl()) return { added: 0, reinforced: 0, skipped: ops.length };
 
-  const existing = await listAllFactsForExtraction(ownerId);
-  const plan = planFactMutations(existing, ops);
-  await applyFactPlan(getDb(), ownerId, plan);
+  const plan = await withOwnerFacts(ownerId, async (tx) => {
+    const planned = planFactMutations(await listAllFactsForExtraction(ownerId, tx), ops);
+    await applyFactPlan(tx, ownerId, planned);
+    return planned;
+  });
   return { added: plan.added, reinforced: plan.reinforced, skipped: plan.skipped };
 }

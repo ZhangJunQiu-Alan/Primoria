@@ -1,4 +1,5 @@
 import type { CourseBlock, ImageBlock, PedagogicalRole } from "@/lib/courses/types";
+import { currentBudget, isBudgetStop } from "../../runtime/budget";
 import type { ImageBrief, ImageKind } from "./image-brief";
 import { generateGeminiImage } from "./gemini-image";
 import {
@@ -35,6 +36,8 @@ export type FinalizeImageOptions = {
   /** null → global asset; otherwise owner-scoped. Lesson images pass null so
    * brief-keyed cache hits remain readable across users. */
   ownerId: string | null;
+  /** With ownerId: see ResolveImageInput.cacheScope. */
+  cacheScope?: string | null;
   model: string;
   language?: string | null;
   generate?: ImageGenerate;
@@ -93,7 +96,7 @@ export type ReusableImage = Pick<ImageBrief, "learningGoal" | "prompt" | "alt" |
 
 export async function findReusableImage(
   conceptIds: string[],
-  opts: { ownerId: string | null; language?: string | null; store?: MediaAssetStore },
+  opts: { ownerId: string | null; cacheScope?: string | null; language?: string | null; store?: MediaAssetStore },
 ): Promise<ReusableImage | null> {
   if (conceptIds.length === 0) return null;
   // Every non-analogy kind shares the concept-level key, so one probe finds it.
@@ -106,7 +109,7 @@ export async function findReusableImage(
     caption: "",
     language: opts.language ?? undefined,
   };
-  const row = await (opts.store ?? dbMediaAssetStore).findByCacheKey(mediaAssetCacheKey(probe, opts.ownerId));
+  const row = await (opts.store ?? dbMediaAssetStore).findByCacheKey(mediaAssetCacheKey(probe, opts.ownerId, opts.cacheScope));
   if (!row) return null;
   const brief = row.brief as Partial<ImageBrief> | null;
   return {
@@ -130,16 +133,23 @@ export async function finalizeImageBlocks(blocks: CourseBlock[], opts: FinalizeI
     .map((block, index) => ({ block, index }))
     .filter((entry): entry is { block: PendingImageBlock; index: number } => isPendingImageBlock(entry.block));
 
-  await Promise.all(
+  // Every image settles before a stop propagates: one still generating or
+  // storing must not outlive the slice that reports this batch done.
+  const settled = await Promise.allSettled(
     pending.map(async ({ block, index }) => {
       const brief: ImageBrief = { ...block.brief, language: block.brief.language ?? opts.language ?? undefined };
       try {
         const resolved = await resolveImageAsset(
-          { brief, model: opts.model, provider: opts.provider, ownerId: opts.ownerId, generate: () => generate(brief) },
+          { brief, model: opts.model, provider: opts.provider, ownerId: opts.ownerId, cacheScope: opts.cacheScope, generate: () => generate(brief) },
           store,
         );
         out[index] = readyBlock(block, resolved, opts.model);
       } catch (error) {
+        // Out of execution budget: let the slice yield and retry the image next
+        // slice instead of publishing a permanent error block. Likewise when
+        // the work was stopped on purpose (the job cancelled, or a sibling
+        // batch failed): that says nothing about the image.
+        if (isBudgetStop(error) || currentBudget()?.signal.aborted) throw error;
         const message = error instanceof Error ? error.message : "image generation failed";
         // Don't fail the lesson; surface the failure on the block itself.
         console.error(`[image-builder] image generation failed for block ${block.id}:`, message);
@@ -147,6 +157,8 @@ export async function finalizeImageBlocks(blocks: CourseBlock[], opts: FinalizeI
       }
     }),
   );
+  const stopped = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (stopped) throw stopped.reason;
 
   return out;
 }

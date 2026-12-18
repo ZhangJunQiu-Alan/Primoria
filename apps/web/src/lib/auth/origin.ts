@@ -20,7 +20,13 @@ export function isStateChangingMethod(method: string) {
   return STATE_CHANGING_METHODS.has(method.toUpperCase());
 }
 
+// Server-to-server routes authenticate with a bearer secret (lib/internal/auth)
+// and are called without a browser Origin: the job executor, maintenance sweep
+// and cron. Kept in sync with INTERNAL_API_PREFIX.
+const INTERNAL_API_PREFIX = "/api/internal/";
+
 export function isOriginProtectedPath(pathname: string) {
+  if (pathname.startsWith(INTERNAL_API_PREFIX)) return false;
   return pathname.startsWith("/api/") || pathname === "/auth/signout" || pathname.startsWith("/auth/signout/");
 }
 

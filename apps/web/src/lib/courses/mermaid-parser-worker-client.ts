@@ -1,6 +1,8 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { BudgetExhaustedError, clampTimeoutToBudget } from "../runtime/budget";
+
 export const MERMAID_PARSE_TIMEOUT_MS = 30_000;
 export const MAX_PENDING_MERMAID_PARSES = 32;
 
@@ -62,17 +64,28 @@ export class MermaidParserWorkerClient {
       throw workerError(`Mermaid parser queue is full (${this.maxPending} pending requests).`);
     }
 
+    // Inside a job or request budget the parse may not outlive it; a parse the
+    // budget cut short is a budget stop, not an invalid diagram.
+    const timeoutMs = clampTimeoutToBudget(this.timeoutMs, { minMs: 1_000 });
+    const budgetBound = timeoutMs < this.timeoutMs;
     const worker = this.getWorker();
     const id = ++this.sequence;
 
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
+        if (budgetBound) {
+          // Only this caller ran out of time: the worker keeps serving others
+          // and its late answer for this id is ignored.
+          this.pending.delete(id);
+          reject(new BudgetExhaustedError("Mermaid validation stopped at the execution budget"));
+          return;
+        }
         console.error("[mermaid-validation] parser worker timed out", {
-          timeoutMs: this.timeoutMs,
+          timeoutMs,
           pendingRequests: this.pending.size,
         });
-        this.failWorker(workerError(`Mermaid parser timed out after ${this.timeoutMs}ms.`));
-      }, this.timeoutMs);
+        this.failWorker(workerError(`Mermaid parser timed out after ${timeoutMs}ms.`));
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
 
       try {

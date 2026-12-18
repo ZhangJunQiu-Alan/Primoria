@@ -1,6 +1,6 @@
 # Primoria Documentation Map
 
-Current managed-database deployment: [Supabase deployment](supabase-deployment.md).
+Current deployment (Vercel + Supabase): [deployment runbook](deployment.md).
 
 This index defines which documents describe the current product and which are
 design references or dated implementation evidence. When documents disagree,
@@ -42,7 +42,7 @@ use the priority order below and verify behavior against the code.
 
 ## Operations and engineering
 
-- [`deployment-preflight.md`](deployment-preflight.md) — production release, privileges, verification, rollback, and recovery.
+- [`deployment.md`](deployment.md) — Vercel + Supabase topology, roles, migrations, cron safety net, release, and rollback.
 - [`image-prewarm-handoff.md`](image-prewarm-handoff.md) — Codex built-in image generation runbook for standard English concept images: October 2026 Supabase import, current exporter limit, teaching-first review, provenance, verification, and rollback.
 - [`dependency-security.md`](dependency-security.md) — production audit policy, overrides, and accepted non-blocking findings.
 - [`integration-regression-testing.md`](integration-regression-testing.md) — approved critical-journey regression architecture, deterministic test data, CI layers, and release gates.

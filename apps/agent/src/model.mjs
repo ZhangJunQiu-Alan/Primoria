@@ -56,6 +56,11 @@ function usageLogCallbacks(source) {
   ];
 }
 
+/** Per-request deadline for tutor calls. Without one the provider SDKs wait
+ * 600 s and LangChain retries 6 times, far past a serverless function's life;
+ * the run's AbortSignal (cancel / time budget) also cancels in-flight calls. */
+export const TUTOR_MODEL_TIMEOUT_MS = 120_000;
+
 export function resolveTutorModel() {
   const provider = process.env.AI_PROVIDER || "openai-compatible";
   return process.env.AI_MODEL_TUTOR?.trim() ||
@@ -85,9 +90,10 @@ export function createModel(options = {}) {
       maxTokens: streaming ? 24000 : 4096,
       streaming,
       callbacks: usageLogCallbacks("tutor-agent"),
+      maxRetries: 1,
       clientOptions: {
-        timeout: 180_000,
-        maxRetries: 1,
+        timeout: TUTOR_MODEL_TIMEOUT_MS,
+        maxRetries: 0,
       },
     });
   }
@@ -103,6 +109,8 @@ export function createModel(options = {}) {
     // and output-token cost (decision 2026-10-24, checked with the style eval).
     modelKwargs: model.startsWith("deepseek-") ? { thinking: { type: "disabled" } } : undefined,
     callbacks: usageLogCallbacks("tutor-agent"),
-    configuration: { baseURL: baseUrl.replace(/\/$/, "") },
+    maxRetries: 1,
+    timeout: TUTOR_MODEL_TIMEOUT_MS,
+    configuration: { baseURL: baseUrl.replace(/\/$/, ""), maxRetries: 0 },
   });
 }

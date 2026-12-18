@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { after } from "next/server";
+import { runAfterResponse } from "@/lib/runtime/background";
 import { z } from "zod";
 import { enrichCourseOutlineDescriptions } from "@/lib/ai/course-generation/outline-enrichment";
 import { getCourseByScopeKey, saveCourse } from "@/lib/courses/store";
 import { scheduleCourseCover } from "@/lib/courses/course-cover-store";
+import type { DbOrTx } from "@/lib/db/client";
 import { isUniqueViolation } from "@/lib/db/errors";
 import { getTopicGraph, type TopicGraph } from "@/lib/knowledge-graph/topic-graph";
 import { isZhLanguage } from "@/lib/knowledge-graph/display-name";
@@ -14,6 +15,7 @@ import { courseBlocks, summarizeCourse } from "@/lib/courses/types";
 import type { CourseSummary } from "@/lib/courses/types";
 import type { TutorProviderSettings } from "../types";
 import { createTutorModel } from "./model";
+import { isBudgetStop, throwIfBudgetExhausted, withBudgetSignal } from "@/lib/runtime/budget";
 import { buildKgContextPrompt, type CourseContext, type CourseContextTopic } from "./course-kg-context";
 import { PhysicsSceneZodSchema } from "@/lib/ai/visual-schemas";
 import type { ImageBrief } from "@/lib/ai/media/image-brief";
@@ -23,6 +25,7 @@ import { InteractiveComponentPayloadSchema } from "@primoria/contracts/artifacts
 import { parseInteractivePayload } from "@/lib/interactive/payload";
 import { getImplementedComponent } from "@/lib/interactive/components/registry";
 import { isMaterialGraphId } from "@/lib/materials/types";
+import { blockImageScope } from "@/lib/courses/lesson-grounding";
 
 const TextBlockSchema = z.object({
   type: z.literal("text"),
@@ -191,6 +194,18 @@ export type InitializeCourseOutlineInput = {
   // mat_* graph built from uploaded materials.
   generatedGraph?: TopicGraph;
   summary?: string;
+  /** Create inside this transaction, insert-only: the caller has decided
+   * under its own lock that no course for the scope exists, so none is looked
+   * up or reused here, and a scope conflict (one committed meanwhile, e.g. by
+   * an unarchive) is thrown. The caller commits, then schedules the new
+   * course's follow-ups (scheduleNewCourseFollowUps). */
+  db?: DbOrTx;
+  /** With db: the course of this scope already in that transaction is reused,
+   * held against deletion (the caller holds what makes the lookup final
+   * against a new course of the scope, such as the files it is built from). */
+  reuseInTransaction?: boolean;
+  /** The learner's mastered concepts, read before the transaction. */
+  masteredConceptIds?: ReadonlySet<string>;
 };
 
 export type InitializeCourseOutlineResult = {
@@ -251,10 +266,14 @@ export async function initializeCourseOutline(
 
   // Reuse the learner's existing Course for this exact learning scope,
   // otherwise build a fresh outline of planned (lazy) lessons.
-  let course = scopeKey ? await getCourseByScopeKey(ownerId, scopeKey) : undefined;
+  let course = scopeKey && (!input.db || input.reuseInTransaction)
+    ? await getCourseByScopeKey(ownerId, scopeKey, input.db, Boolean(input.db))
+    : undefined;
   const isNewCourse = !course;
   if (!course) {
-    const masteredConceptIds = graphId ? await loadMasteredConceptIds(ownerId, graphId) : new Set<string>();
+    const masteredConceptIds = input.masteredConceptIds
+      ? new Set(input.masteredConceptIds)
+      : graphId ? await loadMasteredConceptIds(ownerId, graphId) : new Set<string>();
     course = buildOutlineCourse(
       { topic: input.topic, kgContext: input.kgContext, language: input.language, generatedGraph: input.generatedGraph, summary: input.summary },
       graphId,
@@ -273,9 +292,9 @@ export async function initializeCourseOutline(
   }
 
   try {
-    await saveCourse(course, ownerId);
+    await saveCourse(course, ownerId, input.db);
   } catch (error) {
-    if (!scopeKey || !isOwnerScopeUniqueViolation(error)) throw error;
+    if (input.db || !scopeKey || !isOwnerScopeUniqueViolation(error)) throw error;
 
     // Concurrent cold-start requests can both miss getCourseByScopeKey(), build
     // different random course ids, then race on courses_owner_scope_uidx. The
@@ -292,22 +311,21 @@ export async function initializeCourseOutline(
       isNewCourse: false,
     };
   }
-  if (isNewCourse) {
-    scheduleOutlineEnrichment(course.id, ownerId);
-    scheduleCourseCover(course, ownerId);
-  }
+  if (isNewCourse && !input.db) scheduleNewCourseFollowUps(course, ownerId);
   return { course, firstLesson, summary: summarizeCourse(course), isNewCourse };
+}
+
+/** After a new course has committed: its outline enrichment and cover. */
+export function scheduleNewCourseFollowUps(course: Course, ownerId: string) {
+  scheduleOutlineEnrichment(course.id, ownerId);
+  scheduleCourseCover(course, ownerId);
 }
 
 // Best-effort: rewrite the freshly persisted template descriptions with one
 // background LLM call. after() throws outside a request scope (workers,
 // scripts, tests) — the outline keeps its template descriptions there.
 function scheduleOutlineEnrichment(courseId: string, ownerId: string) {
-  try {
-    after(() => enrichCourseOutlineDescriptions({ courseId, ownerId }));
-  } catch {
-    // no request scope — keep template descriptions
-  }
+  runAfterResponse("courses.outline_enrichment", () => enrichCourseOutlineDescriptions({ courseId, ownerId }));
 }
 
 function firstLessonForTopic(course: Course, targetTopicId: string | null) {
@@ -331,7 +349,7 @@ async function loadMasteredConceptIds(ownerId: string, graphId: string): Promise
   }
 }
 
-function isOwnerScopeUniqueViolation(error: unknown) {
+export function isOwnerScopeUniqueViolation(error: unknown) {
   return isUniqueViolation(error, "courses_owner_scope_uidx");
 }
 
@@ -590,9 +608,12 @@ async function generateImageBlock(input: GenerateBlockInput, settings: TutorProv
   const materialCourse = isMaterialGraphId(input.course.graphId);
   if (materialCourse && !input.ownerId) throw new Error("Material course images require an owner.");
   const imageOwnerId = materialCourse ? input.ownerId ?? null : null;
+  // A material lesson's pictures are scoped by its sources, as the lesson
+  // worker scopes them (blockImageScope).
+  const cacheScope = imageOwnerId ? await blockImageScope(input.course, imageOwnerId, input.sourceBlock?.id) : null;
   // A concept that already has a cached image always resolves to it, so the
   // model only titles that picture instead of briefing one nobody would see.
-  const existing = await findReusableImage(conceptIds, { ownerId: imageOwnerId, language: input.course.language }).catch(() => null);
+  const existing = await findReusableImage(conceptIds, { ownerId: imageOwnerId, cacheScope, language: input.course.language }).catch(() => null);
 
   const model = createTutorModel(settings);
   const systemPrompt = existing
@@ -624,7 +645,7 @@ You are now writing a BRIEF for ONE static teaching IMAGE block for an existing 
     pedagogicalRole: input.sourceBlock?.pedagogicalRole,
     brief,
   });
-  const [finalized] = await finalizeImageBlocks([pending], { ownerId: imageOwnerId, model: IMAGE_MODEL, language: input.course.language ?? null });
+  const [finalized] = await finalizeImageBlocks([pending], { ownerId: imageOwnerId, cacheScope, model: IMAGE_MODEL, language: input.course.language ?? null });
   return finalized;
 }
 
@@ -638,6 +659,8 @@ async function writeImageBrief(
 ): Promise<z.infer<typeof ImageBriefContentSchema>> {
   let repairHint = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    // A repair round only when the request still has time for it.
+    throwIfBudgetExhausted();
     const brief = ImageBriefContentSchema.parse(await invokeSingleBlock(model, ImageBriefContentSchema, systemPrompt, `${userPrompt}${repairHint}`, "image"));
     const problems = imageTextIssues({ alt: brief.alt, caption: brief.caption, language: language ?? undefined }).filter((issue) => issue.severity === "error");
     if (problems.length === 0) return brief;
@@ -680,6 +703,9 @@ async function invokeSingleBlock(
   userPrompt: string,
   targetType: GeneratableBlockType,
 ) {
+  // Both attempts share the invocation's budget: the fallback gets what the
+  // structured call left, never a fresh timeout.
+  const signal = withBudgetSignal();
   try {
     const structured = model.withStructuredOutput(schema, { name: "course_block" });
     return await structured.invoke(
@@ -687,9 +713,10 @@ async function invokeSingleBlock(
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      { callbacks: [] },
+      { callbacks: [], signal },
     );
   } catch (error) {
+    if (isBudgetStop(error) || signal?.aborted) throw error;
     console.warn("[course-generator] single-block structured output failed, falling back to JSON prompt", error);
   }
 
@@ -703,7 +730,7 @@ Your provider may not support native structured output. Return ONLY one JSON obj
       },
       { role: "user", content: userPrompt },
     ],
-    { callbacks: [] },
+    { callbacks: [], signal },
   );
 
   return parseJsonObject(messageContentToString(result.content));

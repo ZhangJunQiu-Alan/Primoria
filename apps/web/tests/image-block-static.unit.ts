@@ -69,8 +69,8 @@ function main() {
   // builds one shared imaging config and finalizes each batch's images through
   // it, so the prefix can advance past ready images.
   assert(
-    /imaging: FinalizeImageOptions = \{[\s\S]*?ownerId: isMaterialGraphId\(ctx\.course\.graphId\) \? ownerId : null/.test(processor),
-    "lesson images are global (ownerId null) except owner-private material courses",
+    /const materialLesson = isMaterialGraphId\(ctx\.course\.graphId\);[\s\S]*?imaging: FinalizeImageOptions = \{[\s\S]*?ownerId: materialLesson \? ownerId : null,[\s\S]*?cacheScope: materialLesson \? groundingOf\(ctx\) : null/.test(processor),
+    "lesson images are global (ownerId null) except owner-private material courses, cached per grounding",
   );
   assert(/finalizeImageBlocks\([\s\S]*?, imaging\)/.test(processor), "processor finalizes images through the shared imaging config");
   assert(

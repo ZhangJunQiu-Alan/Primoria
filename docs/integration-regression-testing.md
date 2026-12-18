@@ -162,7 +162,7 @@ The owner authorized resetting all old Primoria cloud test data. Supabase
 `rygafvlzzkvqhhenajzi` now contains the current KG/Drizzle/Agent schemas and all
 31 runtime graphs. The cloud connection uses separate migration/runtime roles,
 Session pooling and certificate-verified TLS. Runtime Data API grants remain
-closed. See [the deployment record](supabase-deployment.md).
+closed. See [the deployment runbook](deployment.md).
 
 Verified against Supabase: signup/login/session persistence; Web DB/KG/vector,
 Agent and worker health; vector retrieval; Agent run persistence, cancellation,
@@ -489,7 +489,6 @@ pnpm test:regression:db             # real migrations, jobs, sharing, Agent runt
 pnpm test:regression:browser        # five Chromium critical-journey scenarios
 REGRESSION_BROWSER=firefox pnpm test:regression:browser
 REGRESSION_BROWSER=webkit pnpm test:regression:browser
-pnpm test:regression:compose        # requires a healthy Docker daemon
 ```
 
 Install Firefox/WebKit with `pnpm exec playwright install firefox webkit` before

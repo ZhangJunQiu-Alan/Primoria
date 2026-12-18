@@ -107,7 +107,7 @@ function main() {
 
   const goalRoute = src("app/api/onboarding/goal/route.ts");
   assert(goalRoute.includes("resolveOnboardingGoalAnchor"), "goal route resolves KG anchor");
-  assert(goalRoute.includes("after(() => positionLearningGoalInBackground"), "goal route positions KG anchor after the response");
+  assert(/runAfterResponse\("onboarding\.goal_positioning", \(\) =>\s+positionLearningGoalInBackground/.test(goalRoute), "goal route positions KG anchor after the response");
   assert(goalRoute.includes("savePendingLearningGoal"), "goal route saves the raw goal before background positioning");
   assert(goalRoute.includes("savePositionedLearningGoalIfPending"), "background goal result uses an atomic pending-goal write fence");
   assert(goalRoute.includes("skipLearningGoal"), "goal route supports step skip");

@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Course } from "@/lib/courses/types";
+import type { LessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }) }));
+vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("next/image", () => ({ default: () => null }));
+vi.mock("next/link", () => ({ default: ({ children }: { children: unknown }) => children }));
+
+const { CourseDetailClient } = await import("@/components/course/course-detail-client");
+const { I18nProvider } = await import("@/lib/i18n/client");
+const { getDictionary } = await import("@/lib/i18n/dictionaries");
+
+const roots = new Set<Root>();
+const quiz = {
+  id: "quiz-1",
+  type: "quiz" as const,
+  title: "Check",
+  questions: [{ id: "q1", kind: "single" as const, question: "Choose A", choices: [{ id: "a", text: "A" }, { id: "b", text: "B" }], correctId: "a" }],
+};
+
+function course(lesson: Partial<Course["lessons"][number]>): Course {
+  return {
+    id: "c1",
+    title: "Waves",
+    topic: "Waves",
+    summary: "Waves",
+    estimatedMinutes: 10,
+    graphId: null,
+    language: "en",
+    version: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    lessons: [{
+      id: "l1",
+      title: "First",
+      description: "",
+      topicId: null,
+      role: "new",
+      progress: "not_started",
+      status: "generating",
+      sortKey: 1,
+      blocks: [quiz],
+      estimatedMinutes: null,
+      version: 1,
+      ...lesson,
+    }],
+  } as unknown as Course;
+}
+
+function job(status: LessonGenerationJobSummary["status"]): LessonGenerationJobSummary {
+  return {
+    id: "job-1", courseId: "c1", lessonId: "l1", status, stage: status === "running" ? "writing" : "failed",
+    attempts: 1, maxAttempts: 2, progressCompleted: 1, progressTotal: 4, lastError: null, createdAt: 1, updatedAt: 1,
+  };
+}
+
+/** The server: the job runs until `stop()`; then it stops (fails, or goes
+ * with its lesson). The course shows the preview until the reader has seen the
+ * job stop, so only a read made after that shows the lesson as it is now. */
+function server(after: { jobs: LessonGenerationJobSummary[]; course: Course | null }) {
+  let stopped = false;
+  let seen = false;
+  let courseReadsAfter = 0;
+  const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/lesson-generation-jobs")) {
+      if (stopped) seen = true;
+      return json({ jobs: stopped ? after.jobs : [job("running")] });
+    }
+    if (url === "/api/courses/c1") {
+      if (!seen) return json({ course: course({}) });
+      courseReadsAfter += 1;
+      // A course that is gone: the owner-scoped read answers 404.
+      return after.course ? json({ course: after.course }) : json({ error: "Course not found." }, 404);
+    }
+    return json({});
+  }));
+  return { stop: () => { stopped = true; }, courseReadsAfter: () => courseReadsAfter };
+}
+
+async function mount() {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.add(root);
+  await act(async () => root.render(createElement(
+    I18nProvider,
+    { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
+    createElement(CourseDetailClient, { initialCourse: course({}), initialLessonId: "l1", initialLessonJobs: [job("running")], copilotEnabled: false }),
+  )));
+  return container;
+}
+
+async function waitFor(assertion: () => void, timeoutMs = 8_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  }
+  throw lastError;
+}
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  Element.prototype.scrollTo = function scrollTo() {};
+  Element.prototype.scrollIntoView = function scrollIntoView() {};
+  const stored = new Map<string, string>();
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, String(value)),
+      removeItem: (key: string) => void stored.delete(key),
+      clear: () => stored.clear(),
+      key: (index: number) => [...stored.keys()][index] ?? null,
+      get length() { return stored.size; },
+    },
+  });
+  window.matchMedia = ((query: string) => ({
+    matches: false, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+
+});
+
+afterEach(async () => {
+  for (const root of roots) await act(async () => root.unmount());
+  roots.clear();
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+describe("the reader when the lesson's job stops without publishing", () => {
+  for (const [how, after] of [
+    ["fails", { jobs: [job("failed")], course: course({ status: "planned", blocks: null }) }],
+    ["goes with its lesson", { jobs: [], course: course({ status: "planned", blocks: null }) }],
+  ] as const) {
+    it(`drops the preview and its waiting quiz when the job ${how}`, async () => {
+      const { stop } = server(after);
+      const container = await mount();
+      await waitFor(() => expect(container.querySelector(".course-quiz")).not.toBeNull());
+      expect((container.querySelector(".lesson-next") as HTMLButtonElement).disabled).toBe(true);
+      stop();
+      await waitFor(() => {
+        expect(container.querySelector(".course-quiz")).toBeNull();
+        expect(container.querySelector(".lesson-next")).toBeNull();
+      });
+    }, 15_000);
+  }
+
+  it("stops, and says so, when the whole course went with its last lecture", async () => {
+    const { stop, courseReadsAfter } = server({ jobs: [], course: null });
+    const container = await mount();
+    await waitFor(() => expect(container.querySelector(".course-quiz")).not.toBeNull());
+    stop();
+    await waitFor(() => {
+      expect(container.querySelector(".course-quiz")).toBeNull();
+      expect(container.querySelector(".lesson-next")).toBeNull();
+      expect(container.textContent).toContain("This course was removed");
+      expect(container.textContent).toContain("Back to your library");
+    });
+    const reads = courseReadsAfter();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 6_000)));
+    expect(courseReadsAfter()).toBe(reads);
+  }, 20_000);
+});
+
+describe("the reader when an accepted remediation's course is deleted", () => {
+  it("closes the waiting dialog, says the course was removed, and stops polling", async () => {
+    let accepted = false;
+    let courseReadsAfter = 0;
+    const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+    const recommendation = {
+      id: "lp1", courseId: "c1", lessonId: "l1", status: "completed", stage: "completed", decisionStatus: "pending",
+      lastError: null, createdAt: 1, updatedAt: 1,
+      decision: {
+        kind: "remediation", reason: "Review first", targetLessonId: null, targetTopicId: null, targetConceptId: null,
+        proposedSortKey: null, proposedTitle: "Review", nextLessonTitle: null,
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/learning-progress/recommendation")) return json({ recommendations: accepted ? [] : [recommendation] });
+      if (url.endsWith("/learning-progress/lp1") && init?.method === "POST") {
+        accepted = true;
+        return json({ status: "accepted", kind: "remediation", lessonId: "l2" });
+      }
+      if (url.endsWith("/lesson-generation-jobs")) return json({ jobs: [] });
+      if (url === "/api/courses/c1") {
+        if (!accepted) return json({ course: course({ status: "generated", blocks: [{ id: "t1", type: "text", content: "Done." }] }) });
+        // The course was deleted from the library in another tab.
+        courseReadsAfter += 1;
+        return json({ error: "Course not found." }, 404);
+      }
+      return json({});
+    }));
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.add(root);
+    await act(async () => root.render(createElement(
+      I18nProvider,
+      { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
+      createElement(CourseDetailClient, {
+        initialCourse: course({ status: "generated", blocks: [{ id: "t1", type: "text", content: "Done." }] }),
+        initialLessonId: "l1",
+        initialLessonJobs: [],
+        copilotEnabled: false,
+      }),
+    )));
+
+    await waitFor(() => expect(container.querySelector(".lesson-dialog .lesson-button.primary")).not.toBeNull());
+    await act(async () => (container.querySelector(".lesson-dialog .lesson-button.primary") as HTMLElement).click());
+    await waitFor(() => {
+      expect(container.textContent).toContain("This course was removed");
+      expect(container.querySelector(".lesson-dialog")).toBeNull();
+    });
+    const reads = courseReadsAfter;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 6_000)));
+    expect(courseReadsAfter).toBe(reads);
+  }, 20_000);
+});

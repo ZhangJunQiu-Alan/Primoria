@@ -1,26 +1,23 @@
-export type DatabaseSslMode = false | "require" | "allow" | "prefer" | "verify-full";
+import {
+  nodePostgresConnectionOptions,
+  nodePostgresSslOption,
+  postgresJsSslOption,
+  type DatabaseSslMode,
+} from "@primoria/contracts/database-ssl";
 
-const SSL_DISABLED_VALUES = new Set(["0", "false", "disable", "disabled", "off", "none", "no"]);
-const SSL_REQUIRED_VALUES = new Set(["1", "true", "enable", "enabled", "on", "yes", "require", "required"]);
-const POSTGRES_JS_SSL_MODES = new Set(["allow", "prefer", "verify-full"]);
+export type { DatabaseSslMode };
 
-export function getDatabaseSsl(): DatabaseSslMode | undefined {
-  const configured = process.env.DATABASE_SSL?.trim().toLowerCase();
-  if (!configured) return undefined;
-
-  if (SSL_DISABLED_VALUES.has(configured)) return false;
-  if (SSL_REQUIRED_VALUES.has(configured)) return "require";
-  if (POSTGRES_JS_SSL_MODES.has(configured)) return configured as DatabaseSslMode;
-
-  throw new Error("DATABASE_SSL must be one of: false, true, require, allow, prefer, verify-full.");
+/** `ssl` option for postgres.js clients (DATABASE_SSL + DATABASE_SSL_CA). */
+export function getDatabaseSsl() {
+  return postgresJsSslOption();
 }
 
-export function getNodePostgresSsl(): undefined | { rejectUnauthorized: boolean } {
-  const ssl = getDatabaseSsl();
-  if (!ssl) return undefined;
+/** `ssl` option for node-postgres clients (DATABASE_SSL + DATABASE_SSL_CA). */
+export function getNodePostgresSsl() {
+  return nodePostgresSslOption();
+}
 
-  // Managed Postgres often requires SSL but does not always provide a CA bundle
-  // to the app runtime. Use verify-full only when certificate verification is
-  // explicitly requested.
-  return { rejectUnauthorized: ssl === "verify-full" };
+/** node-postgres connection options with URL SSL parameters reconciled. */
+export function getNodePostgresConnectionOptions(databaseUrl: string) {
+  return nodePostgresConnectionOptions(databaseUrl);
 }

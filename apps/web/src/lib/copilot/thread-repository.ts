@@ -1,5 +1,6 @@
 import { and, asc, desc, eq } from "drizzle-orm";
-import { getDb, hasDatabaseUrl } from "../db/client";
+import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { storableJson, storableString } from "../db/storable";
 import { copilotChatMessages, copilotChatThreads } from "../db/schema";
 import type { CopilotThreadSummary } from "@/lib/copilot-thread-history";
 
@@ -29,17 +30,28 @@ export async function listCopilotThreads(ownerId: string): Promise<CopilotThread
   }));
 }
 
-export async function upsertCopilotThread(ownerId: string, summary: CopilotThreadSummary) {
+/** A thread or message id that belongs to another learner (ids come from
+ * the browser): nothing is written over it. */
+export class CopilotHistoryConflictError extends Error {
+  constructor(what: "thread" | "message") {
+    super(`This ${what} id is already in use.`);
+    this.name = "CopilotHistoryConflictError";
+  }
+}
+
+export async function upsertCopilotThread(ownerId: string, summary: CopilotThreadSummary, executor: DbOrTx = getDb()) {
   if (!hasDatabaseUrl()) return;
   const createdAt = new Date(summary.createdAt);
   const updatedAt = new Date(summary.updatedAt);
-  await getDb()
+  const title = storableString(summary.title || "New tutor chat");
+  const preview = summary.preview === undefined ? null : storableString(summary.preview);
+  const rows = await executor
     .insert(copilotChatThreads)
     .values({
       id: summary.id,
       ownerId,
-      title: summary.title || "New tutor chat",
-      preview: summary.preview ?? null,
+      title,
+      preview,
       messageCount: summary.messageCount ?? 0,
       createdAt,
       updatedAt,
@@ -47,12 +59,16 @@ export async function upsertCopilotThread(ownerId: string, summary: CopilotThrea
     .onConflictDoUpdate({
       target: copilotChatThreads.id,
       set: {
-        title: summary.title || "New tutor chat",
-        preview: summary.preview ?? null,
+        title,
+        preview,
         messageCount: summary.messageCount ?? 0,
         updatedAt,
       },
-    });
+      // Only the learner's own thread is updated.
+      setWhere: eq(copilotChatThreads.ownerId, ownerId),
+    })
+    .returning({ id: copilotChatThreads.id });
+  if (!rows[0]) throw new CopilotHistoryConflictError("thread");
 }
 
 export async function listCopilotMessages(ownerId: string, threadId: string): Promise<CopilotStoredMessage[]> {
@@ -85,31 +101,39 @@ export async function upsertCopilotMessage(
 ) {
   if (!hasDatabaseUrl()) return;
   const now = Date.now();
-  await upsertCopilotThread(ownerId, {
-    id: threadId,
-    title: message.role === "user" ? message.content.slice(0, 48) || "New tutor chat" : "New tutor chat",
-    preview: message.content.slice(0, 90),
-    messageCount: 0,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await getDb()
-    .insert(copilotChatMessages)
-    .values({
-      id: message.id,
-      threadId,
-      ownerId,
-      role: message.role,
-      content: message.content,
-      metadata: message.metadata ?? null,
-      createdAt: new Date(message.createdAt ?? now),
-    })
-    .onConflictDoUpdate({
-      target: copilotChatMessages.id,
-      set: {
+  const content = storableString(message.content);
+  const metadata = message.metadata === undefined ? null : storableJson(message.metadata);
+  await getDb().transaction(async (tx) => {
+    await upsertCopilotThread(ownerId, {
+      id: threadId,
+      title: message.role === "user" ? content.slice(0, 48) || "New tutor chat" : "New tutor chat",
+      preview: content.slice(0, 90),
+      messageCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    }, tx);
+    const rows = await tx
+      .insert(copilotChatMessages)
+      .values({
+        id: message.id,
+        threadId,
+        ownerId,
         role: message.role,
-        content: message.content,
-        metadata: message.metadata ?? null,
-      },
-    });
+        content,
+        metadata,
+        createdAt: new Date(message.createdAt ?? now),
+      })
+      .onConflictDoUpdate({
+        target: copilotChatMessages.id,
+        set: {
+          role: message.role,
+          content,
+          metadata,
+        },
+        // Only the learner's own message, in this thread, is updated.
+        setWhere: and(eq(copilotChatMessages.ownerId, ownerId), eq(copilotChatMessages.threadId, threadId)),
+      })
+      .returning({ id: copilotChatMessages.id });
+    if (!rows[0]) throw new CopilotHistoryConflictError("message");
+  });
 }

@@ -17,7 +17,7 @@ const env = {
   CI_TUTOR_RUNTIME_SMOKE: "1",
   CI_SHARE_SMOKE: "1",
   PRIMORIA_DISABLE_OUTLINE_ENRICHMENT: "1",
-  PRIMORIA_AGENT_INTERNAL_SECRET: process.env.PRIMORIA_AGENT_INTERNAL_SECRET ?? randomUUID(),
+  PRIMORIA_INTERNAL_SECRET: process.env.PRIMORIA_INTERNAL_SECRET ?? `regression-${randomUUID()}`,
 };
 
 async function run(args: string[], extraEnv: Partial<NodeJS.ProcessEnv> = {}) {

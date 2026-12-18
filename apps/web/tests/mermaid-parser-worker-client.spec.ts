@@ -6,6 +6,7 @@ import {
   MermaidParserWorkerClient,
   type MermaidWorker,
 } from "../src/lib/courses/mermaid-parser-worker-client";
+import { createExecutionBudget, isBudgetExhaustedError, runWithBudget } from "../src/lib/runtime/budget";
 
 type ParseRequest = { id: number; definition: string };
 
@@ -85,6 +86,19 @@ describe("Mermaid parser worker client", () => {
     await expect(parser.parse("valid")).resolves.toBeUndefined();
     expect(firstWorker.terminated).toBe(true);
     expect(secondWorker.requests).toHaveLength(1);
+  });
+
+  it("stops a parse at the caller's budget without failing other callers", async () => {
+    const worker = new FakeWorker();
+    const parser = client({ timeoutMs: 30_000, createWorker: () => worker });
+    const other = parser.parse("graph TD; A-->B");
+    const budget = createExecutionBudget({ softMs: 1_500, hardMs: 1_500 });
+    const bounded = runWithBudget(budget, () => parser.parse("graph TD; C-->D"));
+    await expect(bounded).rejects.toSatisfy(isBudgetExhaustedError);
+    budget.dispose();
+    expect(worker.terminated).toBe(false);
+    worker.emit("message", { id: worker.requests[0].id, ok: true });
+    await expect(other).resolves.toBeUndefined();
   });
 
   it("rejects excess work instead of growing an unbounded queue", async () => {

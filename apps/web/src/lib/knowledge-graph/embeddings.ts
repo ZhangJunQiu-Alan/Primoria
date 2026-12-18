@@ -1,3 +1,5 @@
+import { clampTimeoutToBudget, withBudgetSignal } from "../runtime/budget";
+
 export const KG_EMBEDDING_DIMENSION = 1536;
 export const DEFAULT_OPENAI_KG_EMBEDDING_MODEL = "text-embedding-3-small";
 export const DEFAULT_OPENAI_KG_EMBEDDING_MODEL_VERSION = "openai:text-embedding-3-small:1536";
@@ -6,6 +8,16 @@ export const DEFAULT_MINIMAX_KG_EMBEDDING_MODEL_VERSION = "minimax:embo-01:1536"
 
 type KnowledgeGraphEmbeddingProvider = "openai-compatible" | "minimax";
 export type KnowledgeGraphEmbeddingUsage = "db" | "query";
+
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 20_000;
+
+/** Per-request deadline for embedding calls (clamped to an active execution
+ * budget): a hung provider must not hold a request or a job slice. */
+function embeddingSignal(): AbortSignal | undefined {
+  const configured = Number(process.env.KG_EMBEDDING_TIMEOUT_MS ?? "");
+  const timeoutMs = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_EMBEDDING_TIMEOUT_MS;
+  return withBudgetSignal(AbortSignal.timeout(clampTimeoutToBudget(timeoutMs)));
+}
 
 type EmbeddingResponse = {
   data?: Array<{
@@ -63,6 +75,7 @@ async function createOpenAiCompatibleEmbedding(input: string) {
 
   const response = await fetch(`${baseUrl}/embeddings`, {
     method: "POST",
+    signal: embeddingSignal(),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,
@@ -94,6 +107,7 @@ async function createMiniMaxEmbedding(input: string, usage: KnowledgeGraphEmbedd
 
   const response = await fetch(url, {
     method: "POST",
+    signal: embeddingSignal(),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,
@@ -119,6 +133,7 @@ async function createOpenAiCompatibleEmbeddings(inputs: string[]) {
 
   const response = await fetch(`${baseUrl}/embeddings`, {
     method: "POST",
+    signal: embeddingSignal(),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,
@@ -150,6 +165,7 @@ async function createMiniMaxEmbeddings(inputs: string[], usage: KnowledgeGraphEm
 
   const response = await fetch(url, {
     method: "POST",
+    signal: embeddingSignal(),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,

@@ -269,8 +269,14 @@ Lesson completion enqueues a recoverable `learning_progress_job`:
 4. persist a recommendation for learner confirmation before remediation work.
 
 Accepting a continue/remediation recommendation resolves the decision and
-materializes or enqueues its target lesson in one transaction. A missing target
-leaves the recommendation pending and retryable. `course.completed` and the
+materializes or enqueues its target lesson in one transaction. A target that is
+gone or can no longer be taught (a folder rebuild removed the lesson or the
+concept, or no file is left to teach it) retires the recommendation with HTTP
+409 `recommendation_obsolete`, and the popup drops it. A transient failure
+rolls the acceptance back and leaves the recommendation pending and retryable.
+A lesson counts as completed once every quiz in it has an attempt against the
+quiz as it is now (a quiz rewritten under the same block id is answered again).
+`course.completed` and the
 course-completion achievement are written only after mastery projection returns
 a clean `course_complete` decision; a weak final lesson produces remediation
 without either completion side effect.
@@ -536,8 +542,8 @@ pnpm --filter @primoria/agent typecheck
 pnpm build
 ```
 
-DB-backed and browser suites are separate gates; see `README.md` and
-`docs/deployment-preflight.md`.
+DB-backed and browser suites are separate gates; see `README.md`,
+`docs/integration-regression-testing.md` and `docs/deployment.md`.
 
 `pnpm test:learning-goal-routing` currently verifies and validates 1,726 cases
 across all 31 runtime graphs. The protected minimum is 1,718, bilingual labels

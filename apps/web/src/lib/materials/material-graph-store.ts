@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { createUtilityModel } from "../ai/deepagent/model";
-import { getDb } from "../db/client";
+import { getDb, type DbOrTx } from "../db/client";
 import { materialTopicGraphs, type LearningMaterialRow } from "../db/schema";
 import type { TopicGraph } from "../knowledge-graph/topic-graph";
 import {
@@ -25,6 +25,8 @@ export type MaterialGraphRecord = {
   graphId: string;
   ownerId: string;
   materialIds: string[];
+  /** Set for a subject folder's assembled graph. */
+  folderId?: string | null;
   title: string;
   language: string | null;
   graph: TopicGraph;
@@ -50,6 +52,7 @@ function toRecord(row: typeof materialTopicGraphs.$inferSelect): MaterialGraphRe
     graphId: row.graphId,
     ownerId: row.ownerId,
     materialIds: row.materialIds,
+    folderId: row.folderId,
     title: row.title,
     language: row.language,
     graph: row.graph as TopicGraph,
@@ -57,8 +60,8 @@ function toRecord(row: typeof materialTopicGraphs.$inferSelect): MaterialGraphRe
   };
 }
 
-export async function getMaterialGraph(graphId: string, ownerId: string): Promise<MaterialGraphRecord | null> {
-  const rows = await getDb()
+export async function getMaterialGraph(graphId: string, ownerId: string, db: DbOrTx = getDb()): Promise<MaterialGraphRecord | null> {
+  const rows = await db
     .select()
     .from(materialTopicGraphs)
     .where(and(eq(materialTopicGraphs.graphId, graphId), eq(materialTopicGraphs.ownerId, ownerId)))
@@ -68,18 +71,22 @@ export async function getMaterialGraph(graphId: string, ownerId: string): Promis
 
 export type MaterialGraphResult = { record: MaterialGraphRecord; created: boolean };
 
-/** Returns null when the model cannot produce a grounded, teachable graph. */
-export async function getOrCreateMaterialGraph(
+/** A material-set graph ready to save: the one saved already (draft null), or
+ * the model's new one. */
+export type PreparedMaterialGraph = { graphId: string; ownerId: string; draft: MaterialGraphRecord | null };
+
+/** The model call, outside any transaction (it can take minutes). Null when
+ * the model cannot produce a grounded, teachable graph. */
+export async function prepareMaterialGraph(
   input: { ownerId: string; materials: LearningMaterialRow[]; language: "zh" | "en" },
   invokeModel: MaterialGraphModelInvoker = defaultMaterialGraphInvoker,
   timeoutMs = MATERIAL_GRAPH_TIMEOUT_MS,
-): Promise<MaterialGraphResult | null> {
+): Promise<PreparedMaterialGraph | null> {
   const { ownerId, materials, language } = input;
   const materialIds = materials.map((material) => material.id);
   const graphId = materialGraphId(ownerId, materialIds);
 
-  const existing = await getMaterialGraph(graphId, ownerId);
-  if (existing) return { record: existing, created: false };
+  if (await getMaterialGraph(graphId, ownerId)) return { graphId, ownerId, draft: null };
 
   const chunks = await listMaterialChunks(ownerId, materialIds);
   const digest = buildMaterialDigest(materials.map((material) => ({ id: material.id, title: material.title })), chunks);
@@ -111,18 +118,33 @@ export async function getOrCreateMaterialGraph(
     return null;
   }
   const { graph, conceptSources } = toMaterialTopicGraph(raw, graphId);
+  return {
+    graphId,
+    ownerId,
+    draft: { graphId, ownerId, materialIds, folderId: null, title: graph.subject, language, graph, conceptSources },
+  };
+}
+
+/** Save a prepared graph in the caller's transaction, which holds its files
+ * (lockMaterialSet): the graph saved meanwhile for the same owner + material
+ * set wins. Null when the graph it was to reuse is gone. */
+export async function saveMaterialGraph(db: DbOrTx, prepared: PreparedMaterialGraph): Promise<MaterialGraphResult | null> {
+  const existing = await getMaterialGraph(prepared.graphId, prepared.ownerId, db);
+  if (existing) return { record: existing, created: false };
+  const draft = prepared.draft;
+  if (!draft) return null;
 
   const now = new Date();
-  const [inserted] = await getDb()
+  const [inserted] = await db
     .insert(materialTopicGraphs)
     .values({
-      graphId,
-      ownerId,
-      materialIds,
-      title: graph.subject,
-      language,
-      graph,
-      conceptSources,
+      graphId: draft.graphId,
+      ownerId: draft.ownerId,
+      materialIds: draft.materialIds,
+      title: draft.title,
+      language: draft.language,
+      graph: draft.graph,
+      conceptSources: draft.conceptSources,
       createdAt: now,
       updatedAt: now,
     })
@@ -130,8 +152,7 @@ export async function getOrCreateMaterialGraph(
     .returning();
   if (inserted) return { record: toRecord(inserted), created: true };
 
-  // A concurrent build for the same owner + material set won the insert.
-  const raced = await getMaterialGraph(graphId, ownerId);
+  const raced = await getMaterialGraph(draft.graphId, draft.ownerId, db);
   if (!raced) throw new Error("material graph insert conflicted without a readable row");
   return { record: raced, created: false };
 }

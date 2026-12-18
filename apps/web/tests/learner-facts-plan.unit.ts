@@ -111,6 +111,24 @@ function main() {
     assert(last.occurrences === 3 && last.evidence.length === 2, "cumulative occurrences + evidence within batch");
   }
 
+  // a fact the learner edited after the model saw it is not reinforced
+  {
+    const shown = [fact({ id: "f1", text: "Prefers worked examples", category: "preference" })];
+    const now = [fact({ id: "f1", text: "Prefers short videos", category: "preference" })];
+    const op: FactExtractionOp = { op: "reinforce", factId: "f1", evidence: ev("L9") };
+    const edited = planFactMutations(now, [op], shown);
+    assert(edited.reinforced === 0 && edited.skipped === 1, "an edited fact is not reinforced with evidence for its old text");
+    const recategorized = planFactMutations([fact({ id: "f1", text: "Prefers worked examples", category: "interest" })], [op], shown);
+    assert(recategorized.reinforced === 0, "a recategorized fact is not reinforced");
+    const unchanged = planFactMutations(shown, [op], shown);
+    assert(unchanged.reinforced === 1, "an unchanged fact is reinforced");
+    const units = [fact({ id: "f2", text: "Confuses mW and kW", category: "learning_gap" })];
+    const recased = planFactMutations([fact({ id: "f2", text: "Confuses MW and kW", category: "learning_gap" })], [{ op: "reinforce", factId: "f2", evidence: ev("L9") }], units);
+    assert(recased.reinforced === 0, "a change of case is a change of meaning");
+    const respaced = planFactMutations([fact({ id: "f2", text: "Confuses  mW and kW ", category: "learning_gap" })], [{ op: "reinforce", factId: "f2", evidence: ev("L9") }], units);
+    assert(respaced.reinforced === 1, "whitespace alone is not a change");
+  }
+
   process.stdout.write("[learner-facts-plan.unit] ALL CHECKS PASSED\n");
 }
 

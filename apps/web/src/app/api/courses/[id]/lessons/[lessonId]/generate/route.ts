@@ -2,13 +2,16 @@ import { NextResponse } from "next/server";
 import { enqueueLessonGenerationJob, toLessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
 import { requireAuthUser } from "@/lib/auth/guard";
 import { CourseResourceNotFoundError } from "@/lib/courses/errors";
+import { withRequestBudget } from "@/lib/runtime/request-budget";
 
 export const dynamic = "force-dynamic";
+// Model calls and after() work run inside this invocation (Vercel Hobby cap).
+export const maxDuration = 300;
 
 // Lazy lesson enqueue / manual retry (engineering doc §12.2). Idempotent: returns
 // the existing queued/running job, manually retries a failed job, or reports an
 // already-generated lesson. The model never runs in this route; no settings.
-export async function POST(_request: Request, context: { params: Promise<{ id: string; lessonId: string }> }) {
+async function handlePost(_request: Request, context: { params: Promise<{ id: string; lessonId: string }> }) {
   try {
     const { denied, user } = await requireAuthUser();
     if (denied) return denied;
@@ -33,3 +36,6 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: "Lesson generation failed. Please retry." }, { status: 500 });
   }
 }
+
+// Model and media calls clamp to the time left in this invocation.
+export const POST = withRequestBudget(handlePost);

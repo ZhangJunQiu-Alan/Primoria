@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
+import { scheduleJobRun } from "../jobs/dispatch";
 import { extractorJobs } from "../db/schema";
 import type { GenerationErrorCategory } from "../ai/course-generation/generation-errors";
 
@@ -52,12 +53,13 @@ export type EnqueueExtractorJobResult =
   | { kind: "queued" | "running" | "retried"; job: ExtractorJob }
   | { kind: "completed"; job: ExtractorJob };
 
-export const LEASE_DURATION_MS = 5 * 60_000;
-export const HEARTBEAT_INTERVAL_MS = 60_000;
+export const LEASE_DURATION_MS = 2 * 60_000;
+export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const MAX_WORKER_ATTEMPTS = 2;
 const LEASE_SECONDS = LEASE_DURATION_MS / 1_000;
 
-const leaseExpiryExpr = sql.raw(`now() + interval '${LEASE_SECONDS} seconds'`);
+// From the moment of the write, not the transaction's start.
+const leaseExpiryExpr = sql.raw(`clock_timestamp() + interval '${LEASE_SECONDS} seconds'`);
 
 function randomId(prefix: string) {
   return `${prefix}_${randomBytes(9).toString("base64url")}${Date.now().toString(36)}`;
@@ -130,7 +132,10 @@ export async function enqueueExtractorJob(input: EnqueueExtractorJobInput, db?: 
     return { kind: "queued", job: rowToJob(rows[0]) };
   };
 
-  return db ? run(db) : getDb().transaction(run);
+  const result = await (db ? run(db) : getDb().transaction(run));
+  // Start the executor once this request has responded (the enqueue has committed).
+  if (result.kind === "queued" || result.kind === "retried") scheduleJobRun("extractor", "enqueue");
+  return result;
 }
 
 export async function reconcileMissingExtractorJobs(limit = 100): Promise<number> {
@@ -235,22 +240,18 @@ export async function claimNextExtractorJob(
   return { job: row, workerId, leaseToken, leaseExpiresAt: row.leaseExpiresAt ?? Date.now() + LEASE_DURATION_MS };
 }
 
+/** Renew the lease: checked once the row is locked and extended from that
+ * moment (see lockFencedRow). */
 export async function renewExtractorLease(jobId: string, workerId: string, leaseToken: string): Promise<boolean> {
   requireDatabase();
-  const rows = await getDb()
-    .update(extractorJobs)
-    .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`now()`, updatedAt: sql`now()` })
-    .where(
-      and(
-        eq(extractorJobs.id, jobId),
-        eq(extractorJobs.status, "running"),
-        eq(extractorJobs.leaseOwner, workerId),
-        eq(extractorJobs.leaseToken, leaseToken),
-        sql`${extractorJobs.leaseExpiresAt} > now()`,
-      ),
-    )
-    .returning({ id: extractorJobs.id });
-  return rows.length > 0;
+  return getDb().transaction(async (tx) => {
+    if (!(await lockFencedRow(tx, { jobId, workerId, leaseToken }))) return false;
+    await tx
+      .update(extractorJobs)
+      .set({ leaseExpiresAt: leaseExpiryExpr, heartbeatAt: sql`clock_timestamp()`, updatedAt: sql`clock_timestamp()` })
+      .where(eq(extractorJobs.id, jobId));
+    return true;
+  });
 }
 
 // ── Fenced worker mutations ────────────────────────────────────────────────────
@@ -267,6 +268,19 @@ function fencedWhere({ jobId, workerId, leaseToken }: Fence) {
   );
 }
 
+/** This job's row, locked inside `tx`, with its lease checked against the
+ * clock once the lock is held: waiting for the lock may outlast the lease, and
+ * a condition in the locking query is decided before that wait (a row another
+ * transaction only locked, as an enqueue does, is not re-checked). */
+async function lockFencedRow(tx: DbOrTx, fence: Fence) {
+  const [job] = await tx.select().from(extractorJobs).where(fencedWhere(fence)).for("update");
+  if (!job) return undefined;
+  const live = rowsFromResult(
+    await tx.execute(sql`select lease_expires_at > clock_timestamp() as live from extractor_jobs where id = ${job.id}`),
+  );
+  return live[0]?.live === true ? job : undefined;
+}
+
 export type FailExtractorJobResult = { ok: false } | { ok: true; status: "queued" | "failed" };
 
 /** Fenced failure transition. Retryable failures with budget left requeue;
@@ -277,8 +291,7 @@ export async function failExtractorJob(
 ): Promise<FailExtractorJobResult> {
   requireDatabase();
   return getDb().transaction(async (tx) => {
-    const jobRows = await tx.select().from(extractorJobs).where(fencedWhere(fence)).for("update");
-    const job = jobRows[0];
+    const job = await lockFencedRow(tx, fence);
     if (!job) return { ok: false };
 
     const now = new Date();
@@ -301,13 +314,14 @@ export async function failExtractorJob(
   });
 }
 
-/** Fenced completion within a caller-supplied executor (use {@link getDb} or a
- * transaction handle). Returns true only when this worker still owns the lease —
- * so a caller can write the distilled facts in the SAME transaction and have the
- * whole thing roll back if the lease was lost. */
-export async function completeExtractorJobTx(executor: DbOrTx, fence: Fence): Promise<boolean> {
+/** Fenced completion inside the caller's transaction. Returns true only when
+ * this worker still owns the lease (see lockFencedRow) — so a caller can write
+ * the distilled facts in the SAME transaction and have the whole thing roll
+ * back if the lease was lost. */
+export async function completeExtractorJobTx(tx: DbOrTx, fence: Fence): Promise<boolean> {
+  if (!(await lockFencedRow(tx, fence))) return false;
   const now = new Date();
-  const rows = await executor
+  await tx
     .update(extractorJobs)
     .set({
       status: "completed",
@@ -317,15 +331,14 @@ export async function completeExtractorJobTx(executor: DbOrTx, fence: Fence): Pr
       completedAt: now,
       updatedAt: now,
     })
-    .where(fencedWhere(fence))
-    .returning({ id: extractorJobs.id });
-  return rows.length > 0;
+    .where(eq(extractorJobs.id, fence.jobId));
+  return true;
 }
 
 /** Fenced completion (no facts). Used when there is nothing to distill. */
 export async function completeExtractorJob(fence: Fence): Promise<{ ok: boolean }> {
   requireDatabase();
-  return { ok: await completeExtractorJobTx(getDb(), fence) };
+  return { ok: await getDb().transaction((tx) => completeExtractorJobTx(tx, fence)) };
 }
 
 // ── Row mappers ────────────────────────────────────────────────────────────────

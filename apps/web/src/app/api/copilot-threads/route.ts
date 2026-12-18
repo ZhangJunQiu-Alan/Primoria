@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getOptionalAuthUser, requireConfiguredAuthUser } from "@/lib/auth/guard";
-import { listCopilotThreads, upsertCopilotThread } from "@/lib/copilot/thread-repository";
+import { CopilotHistoryConflictError, listCopilotThreads, upsertCopilotThread } from "@/lib/copilot/thread-repository";
 
 const ThreadSchema = z.object({
   id: z.string(),
@@ -24,6 +24,11 @@ export async function POST(request: Request) {
   if (denied) return denied;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const body = ThreadSchema.parse(await request.json());
-  await upsertCopilotThread(user.id, body);
+  try {
+    await upsertCopilotThread(user.id, body);
+  } catch (error) {
+    if (error instanceof CopilotHistoryConflictError) return NextResponse.json({ error: error.message, code: "conflict" }, { status: 409 });
+    throw error;
+  }
   return NextResponse.json({ ok: true });
 }

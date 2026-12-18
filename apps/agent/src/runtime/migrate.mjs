@@ -4,13 +4,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgentCheckpointer } from "./checkpointer.mjs";
 import postgres from "postgres";
+import { postgresJsSslOption } from "@primoria/contracts/database-ssl";
 
 const runtimeDir = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.resolve(runtimeDir, "../../db/migrations");
 
 export async function migrateAgentRuntime(databaseUrl = process.env.DATABASE_URL) {
   if (!databaseUrl) throw new Error("DATABASE_URL is required for Agent runtime migrations");
-  const sql = postgres(databaseUrl, { max: 1, prepare: false, onnotice: () => {} });
+  const ssl = postgresJsSslOption();
+  const sql = postgres(databaseUrl, { max: 1, prepare: false, onnotice: () => {}, ...(ssl !== undefined ? { ssl } : {}) });
   const checkpointer = createAgentCheckpointer(databaseUrl);
   try {
     await sql`create schema if not exists agent_runtime`;
