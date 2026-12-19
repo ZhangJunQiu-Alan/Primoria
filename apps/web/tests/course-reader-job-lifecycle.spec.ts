@@ -237,6 +237,64 @@ describe("the reader when its lesson is removed and created again while it waits
   }, 25_000);
 });
 
+describe("the reader when the lesson it was opened on is created again while another is shown", () => {
+  // A course of lesson A and the requested lesson S (?lessonId=l2).
+  const lessonA = (progress: "not_started" | "completed") =>
+    ({ id: "l1", title: "First", description: "", topicId: null, role: "new", progress, status: "generated", sortKey: 1, blocks: [quiz], estimatedMinutes: null, version: 1, createdAt: 1 });
+  const lessonS = (lesson: Record<string, unknown>) =>
+    ({ id: "l2", title: "Second", description: "", topicId: null, role: "new", progress: "not_started", sortKey: 2, estimatedMinutes: null, ...lesson });
+  const twoLessons = (lessons: unknown[]) => ({ ...course({}), lessons }) as unknown as Course;
+  const sJob = (id: string, status: LessonGenerationJobSummary["status"]) => ({ ...job(status), id, lessonId: "l2", stage: status === "completed" ? "completed" : "writing" });
+
+  for (const [how, progress, snapshotWhileRunning] of [
+    ["A is unfinished and S came back planned", "not_started", "planned"],
+    ["A is finished and the reader saw S removed", "completed", "missing"],
+  ] as const) {
+    it(`shows S once its new job publishes it when ${how}`, async () => {
+      let phase: "running" | "writing" | "published" = "running";
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (url.endsWith("/lesson-generation-jobs")) return json({ jobs: [sJob("job-2", phase === "published" ? "completed" : "running")] });
+        if (url === "/api/courses/c1") {
+          if (phase === "published") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generated", blocks: [quiz], version: 3, createdAt: 2 })]) });
+          if (phase === "writing") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 2 })]) });
+          return json({ course: twoLessons(snapshotWhileRunning === "planned"
+            ? [lessonA(progress), lessonS({ status: "planned", blocks: null, version: 1, createdAt: 2 })]
+            : [lessonA(progress)]) });
+        }
+        return json({});
+      }));
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      roots.add(root);
+      await act(async () => root.render(createElement(
+        I18nProvider,
+        { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
+        createElement(CourseDetailClient, {
+          initialCourse: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 1 })]),
+          initialLessonId: "l2",
+          initialLessonJobs: [sJob("job-1", "running")],
+          copilotEnabled: false,
+        }),
+      )));
+      // The snapshot read while S was rebuilt shows A.
+      await waitFor(() => expect(container.textContent).toMatch(/Lesson 1 of [12]/));
+      // S's preview is shown as its new job writes it.
+      phase = "writing";
+      await waitFor(() => {
+        expect(container.textContent).toContain("Lesson 2 of 2");
+        expect((container.querySelector(".lesson-next") as HTMLButtonElement | null)?.disabled).toBe(true);
+      }, 10_000);
+      phase = "published";
+      await waitFor(() => {
+        expect(container.textContent).toContain("Lesson 2 of 2");
+        expect(container.querySelector(".lesson-next")).not.toBeNull();
+      }, 10_000);
+    }, 25_000);
+  }
+});
+
 describe("the reader when an accepted remediation's course is deleted", () => {
   it("closes the waiting dialog, says the course was removed, and stops polling", async () => {
     let accepted = false;

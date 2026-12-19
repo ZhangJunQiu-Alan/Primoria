@@ -561,25 +561,31 @@ second run proves bootstrap stays idempotent), and checks the critical tables.
 `.github/workflows/backup.yml` runs this every Sunday (19:30 UTC), on demand,
 and whenever the backup scripts change. It dumps as `primoria_backup`, a
 login role that can only read (`SELECT` on the three schemas, read-only
-transactions, three connections), checks the dump lists the tables' data, and
-copies the `lesson-media` bucket with `scripts/backup-media.mjs` (every
-object, with a manifest of sizes and SHA-256 sums). The two are put in one tar
+transactions, three connections), checks the dump lists the tables' data,
+restores it with `pg-restore-drill.sh` on the runner (both ledgers, the current
+migrations twice, the critical tables), and copies the `lesson-media` bucket with `scripts/backup-media.mjs` (every
+object once, with a manifest of sizes and SHA-256 sums; two listings are
+merged, as uploads meanwhile shift its pages, and its failures name no object). The two are put in one tar
 encrypted with [age](https://age-encryption.org) and kept as a 90-day
 artifact: artifacts of a public repository can be downloaded by any signed-in
 GitHub user, so only the age recipient (public key) is on GitHub; the
 identity that decrypts is kept off it. Repository secrets:
 `BACKUP_DATABASE_URL` (Session pooler URL of `primoria_backup`),
 `SUPABASE_URL`, `BACKUP_SUPABASE_SECRET_KEY` (a Supabase secret key of its own,
-`github_backup`, revocable on its own) and `BACKUP_AGE_RECIPIENT`. To restore:
+`github_backup`, revocable on its own) and `BACKUP_AGE_RECIPIENT`. To prove a
+backup restores:
 
 ```bash
-gh run download <run-id> -n primoria-backup-<run-id>
-age -d -i <identity-file> primoria-backup-*.tar.age | tar -x
-PRIMORIA_RESTORE_DUMP=db/primoria-*.dump scripts/pg-restore-drill.sh
+scripts/backup-verify.sh <run-id> <age-identity-file>
 ```
 
-The media objects go back to the bucket under the paths they were listed at
-(`media/objects/…`). GitHub disables scheduled workflows in a public
+It downloads the run's artifact, decrypts it in a private temporary directory
+outside the checkout (removed when it ends), checks the dump's checksum and
+every media object against the manifest, and restores the dump with
+`pg-restore-drill.sh`. `PRIMORIA_BACKUP_KEEP_DIR=<dir outside the repository>`
+keeps the decrypted backup there instead; its `media/objects/…` go back to the
+bucket under the same paths. Decrypted backups never belong in the checkout
+(`.gitignore` refuses the usual names). GitHub disables scheduled workflows in a public
 repository after 60 days without activity; re-enable it from the Actions tab.
 
 ## CI

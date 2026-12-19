@@ -133,9 +133,12 @@ function RunnableCodeBlock({
   const dirty = !!draft && unsaved(draft);
   const saving = !!draft?.saving;
   const conflict = !!draft?.conflict;
+  // Taking the latest version: the draft is about to be replaced, so nothing
+  // is typed, saved or restored into it meanwhile.
+  const loading = !!draft?.loading;
   const running = phase !== null;
-  const canSave = !!courseId && !!draftKey && dirty && !saving;
-  const canRestore = editorText(code) !== editorText(originalCode);
+  const canSave = !!courseId && !!draftKey && dirty && !saving && !loading;
+  const canRestore = editorText(code) !== editorText(originalCode) && !loading;
   // CodeMirror keeps "\n" line breaks: the editor is given and compared with
   // that form of the code (the draft and its base keep the source as stored).
   const editorCode = useMemo(() => editorText(code), [code]);
@@ -224,7 +227,7 @@ function RunnableCodeBlock({
           <CodeMirror
             value={editorCode}
             extensions={extensions}
-            editable={!running}
+            editable={!running && !loading}
             onChange={handleChange}
             onCreateEditor={(created: EditorView) => { view.current = created; }}
             basicSetup={{ lineNumbers: true, highlightActiveLine: false, foldGutter: false }}
@@ -263,7 +266,7 @@ function RunnableCodeBlock({
                 onClick={() => { if (courseId) void loadLatestCode(draftKey, { courseId, blockId: block.id, onSaved }); }}
                 disabled={saving || draft.loading}
               >
-                {copy.loadLatest}
+                {loading ? copy.loadingLatest : copy.loadLatest}
               </button>
             ) : null}
           </div>

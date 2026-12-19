@@ -52,3 +52,10 @@ promo/out/
 promo/public/music/
 promo/public/sfx/
 promo/public/vo/
+
+# Decrypted backups (scripts/backup-verify.sh keeps them outside the repository)
+*.tar.age
+*.dump
+*.dump.sha256
+/db/
+/media/

@@ -11,10 +11,11 @@ import type { Course, Lesson } from "@/lib/courses/types";
 // a save whose answer was lost goes again, as it was, before anything newer;
 // each saved lesson goes to the reader's copy of the course.
 
-const editor = vi.hoisted(() => ({ value: "", onChange: (_value: string) => {} }));
+const editor = vi.hoisted(() => ({ value: "", editable: true, onChange: (_value: string) => {} }));
 vi.mock("next/dynamic", () => ({
-  default: () => (props: { value: string; onChange: (value: string) => void }) => {
+  default: () => (props: { value: string; editable?: boolean; onChange: (value: string) => void }) => {
     editor.value = props.value;
+    editor.editable = props.editable !== false;
     editor.onChange = props.onChange;
     return null;
   },
@@ -40,22 +41,26 @@ let run = 0;
 let courseId = "c0";
 
 // The server as the route and saveCodeBlockSource answer.
-function serve(body: { code: string; base: { code: string; language: string } }): Response {
+function serve(body: { code: string; base: { code: string; language: string }; lessonCreatedAt?: number }): Response {
   const answer = () => {
-    const lesson = { id: "l1", version: server.version, status: "generated", blocks: [server.block] };
+    const lesson = { id: "l1", version: server.version, createdAt: server.created, status: "generated", blocks: [server.block] };
     return new Response(JSON.stringify({ ok: true, block: server.block, lesson }), { status: 200 });
   };
+  if (body.lessonCreatedAt !== undefined && server.created !== undefined && body.lessonCreatedAt !== server.created) {
+    const lesson = { id: "l1", version: server.version, createdAt: server.created, status: "generated", blocks: [server.block] };
+    return new Response(JSON.stringify({ error: "changed", code: "stale", lesson }), { status: 409 });
+  }
   if (server.block.code === body.code && server.block.language === body.base.language) return answer();
   if (server.block.code !== body.base.code || server.block.language !== body.base.language) {
     // A refusal carries the lesson as it is now.
-    const lesson = { id: "l1", version: server.version, status: "generated", blocks: [server.block] };
+    const lesson = { id: "l1", version: server.version, createdAt: server.created, status: "generated", blocks: [server.block] };
     return new Response(JSON.stringify({ error: "changed", code: "stale", lesson }), { status: 409 });
   }
   server.block = { ...server.block, code: body.code, originalCode: server.block.originalCode ?? server.block.code };
   server.version += 1;
   return answer();
 }
-const bodyOf = (init: RequestInit) => JSON.parse(init.body as string) as { type: string; code: string; base: { code: string; language: string } };
+const bodyOf = (init: RequestInit) => JSON.parse(init.body as string) as { type: string; code: string; base: { code: string; language: string }; lessonCreatedAt?: number };
 const sent = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH").map(([, init]) => bodyOf(init as RequestInit));
 
 // The reader's copy of the course, kept as course-detail-client keeps it.
@@ -459,6 +464,35 @@ describe("saving a code block", () => {
     expect(leavePage()).toBe(false);
   });
 
+  it("keeps what is typed while the latest version is loading", async () => {
+    server.block = { ...server.block, code: "print(3)" };
+    server.version += 1;
+    await type("print(2)");
+    fetchMock.mockImplementationOnce(async () => new Response("", { status: 409 }));
+    await save();
+    // The course read is slow.
+    let answer!: () => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      answer = () => resolve(new Response(JSON.stringify({ course: snapshot() }), { status: 200 }));
+    }));
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    // Nothing is typed, saved or restored into a draft about to be replaced.
+    expect(editor.editable).toBe(false);
+    expect(saveButton().disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>(".course-code-btn.restore")!.disabled).toBe(true);
+    expect(container.querySelector(".course-code-btn.discard")?.textContent).toBe("正在载入最新版本…");
+    // A change that comes through anyway is kept.
+    await type("print(2) # more");
+    await act(async () => { answer(); await tick(); });
+    await act(async () => { await tick(); });
+    expect(editor.value).toBe("print(2) # more");
+    expect(editor.editable).toBe(true);
+    expect(leavePage()).toBe(true);
+    // Its next save starts from the latest version.
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    expect(editor.value).toBe("print(3)");
+  });
+
   it("keeps the draft when the latest version cannot be read", async () => {
     server.block = { ...server.block, code: "print(3)" };
     server.version += 1;
@@ -510,6 +544,39 @@ describe("saving a code block", () => {
     expect(leavePage()).toBe(true);
     discardCodeDraft(codeDraftKey(courseId, "code1", 1000));
   });
+
+  for (const [how, recreatedCode, loseFirst] of [
+    ["with the same starter code", "print(1)", false],
+    ["already holding the same code", "print(2)", false],
+    ["after a save whose answer was lost", "print(1)", true],
+  ] as const) {
+    it(`does not save a removed lesson's draft into the lesson created again ${how}`, async () => {
+      server.created = 1000;
+      server.version = 8;
+      reader = snapshot();
+      await render();
+      if (loseFirst) loseNextAnswer();
+      await type("print(2)");
+      if (loseFirst) await save();
+      // Folder sync removes the lesson and creates it again under the same
+      // ids; this reader has not seen it yet.
+      server.created = 2000;
+      server.version = 4;
+      server.block = { ...opened, code: recreatedCode };
+      await save();
+      expect(sent().at(-1)).toMatchObject({ code: "print(2)", lessonCreatedAt: 1000 });
+      expect(server.block.code).toBe(recreatedCode);
+      // The refusal brought the new lesson: its block is shown, the old draft
+      // is offered for recovery and still guarded.
+      expect(readerLesson().createdAt).toBe(2000);
+      expect(editor.value).toBe(recreatedCode);
+      expect(getCodeDraft(codeDraftKey(courseId, "code1", 1000))).toMatchObject({ code: "print(2)", conflict: true });
+      await act(async () => { root!.render(createElement(CodeDraftRecovery, { course: reader })); });
+      expect([...container.querySelectorAll(".code-draft-recovery pre")].map((pre) => pre.textContent)).toEqual(["print(2)"]);
+      expect(leavePage()).toBe(true);
+      discardCodeDraft(codeDraftKey(courseId, "code1", 1000));
+    });
+  }
 
   it("offers the drafts of a course that was removed", async () => {
     await type("print('mine')");

@@ -13,8 +13,9 @@ const PatchSchema = z.discriminatedUnion("type", [
   // `base`: the root the editor last knew saved (null for none); required, so
   // a save is never applied over a map it did not start from.
   z.object({ type: z.literal("mind_map"), root: z.record(z.string(), z.unknown()), base: z.unknown().refine((value) => value !== undefined, "base is required") }),
-  // `base`: the source and language the editor last knew saved.
-  z.object({ type: z.literal("code"), code: z.string(), base: z.object({ code: z.string(), language: z.string() }) }),
+  // `base`: the source and language the editor last knew saved;
+  // `lessonCreatedAt`: when the lesson it was opened in was created.
+  z.object({ type: z.literal("code"), code: z.string(), base: z.object({ code: z.string(), language: z.string() }), lessonCreatedAt: z.number().int().optional() }),
 ]);
 
 export async function PATCH(
@@ -58,7 +59,7 @@ async function applyPatch(courseId: string, blockId: string, body: z.infer<typeo
   const result = body.type === "code"
     // As Postgres can store it (a refusal of the write would be a server
     // error the editor retries before every later save).
-    ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) } }, ownerId)
+    ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) }, lessonCreatedAt: body.lessonCreatedAt }, ownerId)
     : await saveMindMapRoot(courseId, blockId, { root: storableJson(body.root) as MindMapNode, base: body.base }, ownerId);
   // The block and its lesson as stored: the reader keeps whichever copy of a
   // lesson is newer, so a late answer cannot undo a later change. A lesson

@@ -51,7 +51,8 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   learner's code stays in the editor (with "Load the latest version" to take
   the server's code: a refusal that did not bring the lesson, such as an answer
   cut short or a 401, reads the course first, and the draft is dropped only
-  once the reader has the block; a failed read keeps it), and a mind
+  once the reader has the block; a failed read keeps it, and the editor is
+  read-only meanwhile, with any change that comes through kept), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -68,8 +69,12 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   (tests run the shipped `@uiw/react-codemirror`). A lesson id recreated after
   its lesson was removed (folder sync) is ordered by creation time first; a
   draft belongs to one creation of its lesson, so an old draft is offered for
-  recovery instead of standing in for the new block, and the reader follows
-  the job of a requested lesson that came back planned until it is published. A mind map
+  recovery instead of standing in for the new block, and its save names that
+  creation: the server refuses it (409 with the new lesson) rather than
+  writing it into the new one or taking the new one's code as held. The
+  reader follows the job of the lesson the URL asks for even while it shows
+  another (the requested one came back planned, or a snapshot missed it)
+  until it is published. A mind map
   saves one change at a time after a short pause, including undo and redo
   (which Mind Elixir does not report) and a topic still open for typing when
   the page is hidden or the step is left (Escape and an empty topic save

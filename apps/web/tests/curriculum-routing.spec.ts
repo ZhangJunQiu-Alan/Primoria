@@ -6,6 +6,7 @@ import {
   resolveLearnerCurriculumContext,
 } from "../src/lib/knowledge-graph/curriculum-routing";
 import { positionLearningGoal } from "../src/lib/knowledge-graph/position-learning-goal";
+import { fallbackIntakeQuestions, intakeGoal } from "../src/lib/courses/course-intake";
 import { encodeKnowledgeGraphQuery } from "../src/lib/knowledge-graph/query-encoding";
 import { getTopicGraph } from "../src/lib/knowledge-graph/topic-graph";
 
@@ -252,6 +253,29 @@ describe("curriculum routing policy", () => {
     const scoped = await positionLearningGoal({ query: "linear algebra for robotics", language: "en" }, deps);
     expect(selectGoalScope).toHaveBeenCalledTimes(1);
     expect(scoped.result.branch).toBe("out_of_library");
+  });
+
+  it("starts at the topic the learner names, not one an intake answer mentions", async () => {
+    const reject = async () => { throw new Error("must not be called"); };
+    const deps = { searchKnowledgeGraphNodes: reject, runStage2Positioning: reject, selectGoalScope: reject } as never;
+    const questions = fallbackIntakeQuestions("en");
+    const goal = "I want a course in Python fundamentals. Focus on working with text.";
+    const background = intakeGoal(goal, questions, {
+      background: { option: 2, detail: "" },
+      purpose: { option: 1, detail: "I already know inheritance and composition from Java." },
+      target: { option: 0, detail: "" },
+    });
+    const named = await positionLearningGoal({ query: background, learnerGoal: goal, language: "en" }, deps);
+    expect(named.result).toMatchObject({ branch: "positioned", graphId: "python_fundamentals", startTopicId: "pyf_topic_working_with_text" });
+    // With no topic in the goal, the answer about what to achieve first may name one.
+    const plain = "I want a course in Python fundamentals.";
+    const targeted = intakeGoal(plain, questions, {
+      background: { option: 0, detail: "" },
+      purpose: { option: 1, detail: "I already know inheritance and composition from Java." },
+      target: { option: 1, detail: "Working with text" },
+    });
+    const refined = await positionLearningGoal({ query: targeted, learnerGoal: plain, language: "en" }, deps);
+    expect(refined.result).toMatchObject({ branch: "positioned", graphId: "python_fundamentals", startTopicId: "pyf_topic_working_with_text" });
   });
 
   it("still takes the curriculum from an intake answer", () => {

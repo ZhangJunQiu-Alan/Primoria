@@ -636,6 +636,19 @@ async function main() {
         const turned = await save("x", { code: "console.log(5)", language: "javascript" });
         ok(!turned.ok && turned.reason === "block_changed", "a block that is no longer code is refused");
         ok(!(await courses.saveCodeBlockSource(courseId, "missing", { code: "x", base: py("y") }, ownerId)).ok, "a missing block is not found");
+
+        // A lesson removed and created again keeps its ids: a save made in
+        // the old creation neither lands in the new one nor counts as held.
+        await sql`update lessons set blocks = ${sql.json([block])} where id = ${first}`;
+        const created = (await courses.getCourse(courseId, ownerId))!.lessons.find((lesson) => lesson.id === first)!.createdAt;
+        const inCreation = (code: string, base: { code: string; language: string }, lessonCreatedAt: number) =>
+          courses.saveCodeBlockSource(courseId, "code", { code, base, lessonCreatedAt }, ownerId);
+        const other = await inCreation("print(9)", py("print(1)"), created - 1000);
+        ok(!other.ok && other.reason === "stale" && other.lesson.createdAt === created, `a save from another creation is refused with the lesson (${JSON.stringify(other)})`);
+        const heldElsewhere = await inCreation("print(1)", py("print(0)"), created - 1000);
+        ok(!heldElsewhere.ok && heldElsewhere.reason === "stale", "code the new creation happens to hold is not a save from the old one");
+        ok((await stored()).block.code === "print(1)", "the new creation's code stays");
+        ok((await inCreation("print(9)", py("print(1)"), created)).ok, "a save from the same creation lands");
       }
 
       // Adding or removing a lesson raises the course's version, and a course

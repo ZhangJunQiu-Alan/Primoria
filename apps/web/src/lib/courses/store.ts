@@ -111,7 +111,16 @@ export type LearnerSaveResult<B extends CourseBlock> =
 async function saveLearnerBlock<B extends CourseBlock>(
   courseId: string,
   blockId: string,
-  save: { type: B["type"]; holds: (current: B) => boolean; startedFrom: (current: B) => boolean; apply: (current: B) => B },
+  save: {
+    type: B["type"];
+    holds: (current: B) => boolean;
+    startedFrom: (current: B) => boolean;
+    apply: (current: B) => B;
+    /** When the lesson the editor started from was created: a lesson removed
+     * and created again keeps its id and its blocks' ids, and a change made in
+     * the old one does not land in (or count as held by) the new one. */
+    lessonCreatedAt?: number;
+  },
   ownerId?: string | null,
 ): Promise<LearnerSaveResult<B>> {
   let result: LearnerSaveResult<B> = { ok: false, reason: "not_found" };
@@ -122,6 +131,10 @@ async function saveLearnerBlock<B extends CourseBlock>(
     // A lesson being written again gets new blocks when it is published.
     if (lesson.status !== "generated") {
       result = { ok: false, reason: "lesson_generating", lesson };
+      return null;
+    }
+    if (save.lessonCreatedAt !== undefined && lesson.createdAt !== save.lessonCreatedAt) {
+      result = { ok: false, reason: "stale", lesson };
       return null;
     }
     if (current.type !== save.type) {
@@ -149,11 +162,12 @@ async function saveLearnerBlock<B extends CourseBlock>(
 export function saveCodeBlockSource(
   courseId: string,
   blockId: string,
-  input: { code: string; base: { code: string; language: string } },
+  input: { code: string; base: { code: string; language: string }; lessonCreatedAt?: number },
   ownerId?: string | null,
 ): Promise<LearnerSaveResult<CodeBlock>> {
   return saveLearnerBlock<CodeBlock>(courseId, blockId, {
     type: "code",
+    lessonCreatedAt: input.lessonCreatedAt,
     // A save keeps the block's language: a block in another language does not
     // hold it, even with the same source.
     holds: (current) => current.code === input.code && current.language === input.base.language,

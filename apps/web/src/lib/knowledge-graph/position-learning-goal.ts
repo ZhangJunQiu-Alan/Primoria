@@ -177,6 +177,13 @@ async function resolveGoalScopedResult(
   };
 }
 
+/** The "target" answer intakeGoal appends to the learner's goal ("<goal>.
+ * purpose: …. target: …"), if any. */
+function intakeTarget(query: string): string | null {
+  const match = query.match(/(?:^|\.\s)target:\s*([\s\S]*?)(?=\.\s(?:purpose|target):|$)/);
+  return match?.[1]?.trim() || null;
+}
+
 function seedGoalScopedResult(
   graphId: string,
   base: PositioningResult,
@@ -344,7 +351,12 @@ export async function positionLearningGoal(
 
   const namedAnchorGraphIds = enforcedGraphIds ?? (explicitlyPrimaryGraphId ? [explicitlyPrimaryGraphId] : explicitlyNamedGraphIds);
   if (namedAnchorGraphIds.length === 1) {
-    const anchor = findExactNamedGoalAnchor(input.query, namedAnchorGraphIds);
+    // A topic named in the learner's goal; else in the answer about what to
+    // achieve first. Purpose and background answers name what the learner
+    // already knows or why, never where to start.
+    const target = intakeTarget(input.query);
+    const anchor = findExactNamedGoalAnchor(subjectQuery, namedAnchorGraphIds)
+      ?? (target ? findExactNamedGoalAnchor(target, namedAnchorGraphIds) : null);
     if (anchor) {
       const topic = getTopicGraph(anchor.graphId).topics.find((candidate) => candidate.topicId === anchor.topicId)!;
       const targetConceptId = anchor.kind === "concept" ? anchor.conceptId : null;

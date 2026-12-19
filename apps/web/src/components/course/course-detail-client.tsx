@@ -581,6 +581,15 @@ export function CourseDetailClient({
   const currentLessonJob = followedLessonId ? jobsByLessonId.get(followedLessonId) : undefined;
   const currentLessonJobActive = currentLessonJob ? isLessonGenerationActive(currentLessonJob) : false;
   const pendingLesson = currentLesson ?? (currentLessonJobActive ? followedLesson : null);
+  // The lesson the URL asks for is followed by its job even while another
+  // lesson is shown (it is planned, or missing from a snapshot read while it
+  // was removed and created again): once written, it is the one shown.
+  const requestedJob = initialLessonId && initialLessonId !== followedLessonId ? jobsByLessonId.get(initialLessonId) : undefined;
+  const requestedJobActive = requestedJob ? isLessonGenerationActive(requestedJob) : false;
+  const requestedOutOfStep = Boolean(requestedJob) && !requestedJobActive && !courseRemoved
+    && requestedJob?.status === "completed"
+    && course.lessons.find((lesson) => lesson.id === initialLessonId)?.status !== "generated";
+  const followingJob = (Boolean(followedLessonId) && currentLessonJobActive) || requestedJobActive;
 
   // Progressive rendering: while the open lesson is still generating, the worker
   // publishes a growing in-order prefix of blocks into the (still "generating")
@@ -588,7 +597,7 @@ export function CourseDetailClient({
   // waiting for the whole lesson. Keyed on the stable active flag (not `course`),
   // so setCourse below doesn't restart the interval.
   useEffect(() => {
-    if (!followedLessonId || !currentLessonJobActive || courseRemoved) return;
+    if (!followingJob || courseRemoved) return;
     let cancelled = false;
     const controller = new AbortController();
     const tick = async () => {
@@ -612,16 +621,16 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, followedLessonId, currentLessonJobActive, courseRemoved]);
+  }, [course.id, followingJob, courseRemoved]);
 
   // The shown lesson out of step with its job once that job stops: published
   // but still shown as a preview, or shown as generating with no job running
   // (it failed — the lesson is back to planned — or went with the lesson).
   // The course and its jobs are read again until they agree; a failed read is
   // retried on the next tick, and a course that is gone stops it.
-  const lessonOutOfStep = Boolean(followedLesson) && !currentLessonJobActive && !courseRemoved && (
+  const lessonOutOfStep = requestedOutOfStep || (Boolean(followedLesson) && !currentLessonJobActive && !courseRemoved && (
     currentLessonJob?.status === "completed" ? followedLesson?.status !== "generated" : followedLesson?.status === "generating"
-  );
+  ));
   useEffect(() => {
     if (!lessonOutOfStep) return;
     let cancelled = false;

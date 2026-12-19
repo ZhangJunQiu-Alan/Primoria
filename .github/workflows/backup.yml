@@ -2,7 +2,8 @@ name: Backup
 
 # Supabase Free keeps no downloadable backups: once a week the database
 # (as the read-only primoria_backup role) and the media bucket are copied,
-# encrypted to an age key held off GitHub, and kept as a 90-day artifact.
+# the dump is restored on the runner to prove it, and both are encrypted to
+# an age key held off GitHub and kept as a 90-day artifact.
 # Artifacts of a public repository can be downloaded by any signed-in user,
 # so nothing leaves the runner unencrypted.
 
@@ -19,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# bash -eo pipefail: a tar or pg_restore that fails mid-pipe fails the step,
+# so a partial archive is never encrypted and uploaded.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: backup
   cancel-in-progress: false
@@ -27,7 +34,7 @@ jobs:
   backup:
     name: Encrypted database and media backup
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -40,10 +47,11 @@ jobs:
             if [ -z "${!name}" ]; then echo "::error::secret for $name is not set"; exit 1; fi
           done
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: pnpm
       - name: Install age
         run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: Dump the database
@@ -58,6 +66,16 @@ jobs:
             sh -c 'pg_restore --list /b/primoria-*.dump' | grep -c ' TABLE DATA ')
           echo "table data entries: $tables"
           test "$tables" -ge 60
+      - run: pnpm install --frozen-lockfile
+      # Every week's backup is restored into a disposable pgvector 17 container
+      # on the runner and brought forward by the current migrations, twice.
+      - name: Restore the dump
+        env:
+          PRIMORIA_BACKUP_ENV_FILE: /dev/null
+        run: |
+          dumps=("$RUNNER_TEMP"/backup/db/primoria-*.dump)
+          test "${#dumps[@]}" -eq 1
+          PRIMORIA_RESTORE_DUMP="${dumps[0]}" bash scripts/pg-restore-drill.sh
       - name: Copy the media bucket
         run: node scripts/backup-media.mjs "$RUNNER_TEMP/backup/media"
       - name: Encrypt

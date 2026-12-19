@@ -140,7 +140,8 @@ export async function loadLatestCode(
     set(key, undefined);
     return;
   }
-  patch(key, { loading: true, error: null });
+  // The refusal stays shown, with its button saying the version is loading.
+  patch(key, { loading: true });
   let lessons: Lesson[] | null = null;
   try {
     const res = await fetch(`/api/courses/${target.courseId}`, { cache: "no-store" });
@@ -158,6 +159,14 @@ export async function loadLatestCode(
     return;
   }
   for (const lesson of lessons) target.onSaved?.(lesson);
+  // Edited while the course was read (the editor is read-only then, but a
+  // change may still come through): those edits are kept, now against the
+  // latest version the reader holds.
+  const now = drafts.get(key);
+  if (now && (now.code !== draft.code || now.uncertain !== draft.uncertain)) {
+    patch(key, { loading: false, latest: true, error: { kind: "conflict" } });
+    return;
+  }
   // Dropped only for the same block of the same creation of its lesson.
   const [, , created] = JSON.parse(key) as [string, string, number | null];
   const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === target.blockId));
@@ -183,6 +192,8 @@ export async function saveCodeDraft(
 ): Promise<void> {
   const start = drafts.get(key);
   if (!start || start.saving || start.loading || !unsaved(start)) return;
+  // The lesson creation the draft belongs to (see codeDraftKey).
+  const [, , created] = JSON.parse(key) as [string, string, number | null];
   // A refusal stays until a save lands (it may be refused again); the lesson
   // it brought may be older than what this save leaves on the server.
   patch(key, { saving: true, error: null, latest: false });
@@ -195,7 +206,7 @@ export async function saveCodeDraft(
       res = await fetch(`/api/courses/${target.courseId}/blocks/${target.blockId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "code", code: save.code, base: save.base }),
+        body: JSON.stringify({ type: "code", code: save.code, base: save.base, ...(created === null ? {} : { lessonCreatedAt: created }) }),
       });
     } catch {
       patch(key, { error: { kind: "unknown" } });

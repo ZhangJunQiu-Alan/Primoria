@@ -52,7 +52,7 @@ function main() {
 
   // Saved code is lifted into the parent course state (Copilot context + remount).
   assert(drafts.includes("target.onSaved?.(lesson as Lesson)"), "the stored lesson goes to the reader on save");
-  assert(drafts.includes("body: JSON.stringify({ type: \"code\", code: save.code, base: save.base })"), "save names the source it was made from");
+  assert(drafts.includes("body: JSON.stringify({ type: \"code\", code: save.code, base: save.base, ...(created === null ? {} : { lessonCreatedAt: created }) })"), "save names the source and the lesson creation it was made from");
   assert(blockRenderer.includes("onSaved={onLessonSaved}"), "block-renderer threads the save callback");
   assert(blockRenderer.includes("lessonVersion={lessonVersion}"), "block-renderer threads the lesson version");
   assert(detail.includes("applySavedLesson(prev, lesson)") && detail.includes("onLessonSaved={applySaved}"), "course detail keeps the newer copy of a saved lesson");
