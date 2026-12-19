@@ -5,6 +5,7 @@ import { requireAuthUser } from "@/lib/auth/guard";
 import { CourseEditConflictError } from "@/lib/courses/errors";
 import type { MindMapNode } from "@/lib/courses/types";
 import { storableJson, storableString } from "@/lib/db/storable";
+import { jsonResponse } from "@/lib/http/json-response";
 
 import { MAX_CODE_BLOCK_CHARS, mindMapBytes, MAX_MIND_MAP_BYTES } from "@/lib/courses/block-limits";
 
@@ -60,8 +61,9 @@ async function applyPatch(courseId: string, blockId: string, body: z.infer<typeo
     ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) } }, ownerId)
     : await saveMindMapRoot(courseId, blockId, { root: storableJson(body.root) as MindMapNode, base: body.base }, ownerId);
   // The block and its lesson as stored: the reader keeps whichever copy of a
-  // lesson is newer, so a late answer cannot undo a later change.
-  if (result.ok) return NextResponse.json({ ok: true, block: result.block, lesson: result.lesson });
+  // lesson is newer, so a late answer cannot undo a later change. A lesson
+  // can outgrow Vercel's buffered-response cap: jsonResponse streams it.
+  if (result.ok) return jsonResponse({ ok: true, block: result.block, lesson: result.lesson });
   if (result.reason === "not_found") return NextResponse.json({ error: "Not found" }, { status: 404 });
   const what = body.type === "code" ? "This code" : "This mind map";
   const refusal = {

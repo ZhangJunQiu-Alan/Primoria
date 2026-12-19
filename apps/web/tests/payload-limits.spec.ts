@@ -89,6 +89,32 @@ describe("saving a block", () => {
     }
   });
 
+  it("streams a save's answer whose lesson outgrows the buffered cap, and its retry", async () => {
+    const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    const { MAX_CODE_BLOCK_CHARS } = await import("../src/lib/courses/block-limits");
+    // Sixteen code blocks each within the cap, of three-byte characters.
+    const others = Array.from({ length: 16 }, (_, index) => ({
+      id: `b${index + 2}`, type: "code", title: "Code", language: "python", explanation: "", code: "注".repeat(MAX_CODE_BLOCK_CHARS),
+    }));
+    state.saveCodeBlockSource.mockImplementation(async (_course: string, blockId: string, { code }: { code: string }) => {
+      const block = { id: blockId, type: "code", title: "Code", language: "python", explanation: "", code };
+      return { ok: true, block, lesson: { id: "l1", version: 17, blocks: [...others, block] } };
+    });
+    const body = { type: "code", code: "print(2)", base: { code: "print(1)", language: "python" } };
+    for (const attempt of ["save", "retry"]) {
+      state.byteStream.mockClear();
+      const response = await PATCH(patch(body), params);
+      expect(response.status, attempt).toBe(200);
+      expect(state.byteStream, attempt).toHaveBeenCalledTimes(1);
+      const text = await response.text();
+      expect(new TextEncoder().encode(text).byteLength).toBeGreaterThan(LIMIT);
+      const answer = JSON.parse(text);
+      expect(answer.block).toMatchObject({ id: "b1", code: "print(2)" });
+      expect(answer.lesson.blocks).toHaveLength(17);
+      expect(answer.lesson.version).toBe(17);
+    }
+  });
+
   it("refuses a mind map past the cap, counted in UTF-8 bytes", async () => {
     const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
     const { MAX_MIND_MAP_BYTES, mindMapBytes } = await import("../src/lib/courses/block-limits");

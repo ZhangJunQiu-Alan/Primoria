@@ -165,4 +165,26 @@ describe("learning course route freeform topics", () => {
       expect(mockState.enqueueLessonGenerationJob).not.toHaveBeenCalled();
     }
   });
+
+  it("builds from a learner's long query (the copilot's fallback topic)", async () => {
+    mockState.getOrCreateGeneratedGraph.mockResolvedValue({ graph: { graphId: "gen_long_1", subject: "Long", topics: [] }, created: true });
+    const { POST } = await import("../src/app/api/learning/course/route");
+    const response = await POST(request({ topic: "I want to learn linear algebra for machine learning. ".repeat(12) }));
+    expect(response.status).toBe(202);
+    expect(mockState.initializeCourseOutline).toHaveBeenCalledWith(expect.objectContaining({ topic: "MCP 和 Agent 架构" }));
+  });
+
+  it("answers a malformed request with 400 and a failed build with 503, not as an invalid topic", async () => {
+    const { POST } = await import("../src/app/api/learning/course/route");
+    const malformed = await POST(request({ topic: "" }));
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ code: "invalid_request" });
+
+    const { z } = await import("zod");
+    mockState.getOrCreateGeneratedGraph.mockResolvedValue({ graph: { graphId: "gen_x_1", subject: "X", topics: [] }, created: true });
+    mockState.initializeCourseOutline.mockRejectedValueOnce(new z.ZodError([]));
+    const failed = await POST(request({ topic: "MCP" }));
+    expect(failed.status).toBe(503);
+    expect((await failed.json()).error).toBe("Course creation failed. Please retry.");
+  });
 });

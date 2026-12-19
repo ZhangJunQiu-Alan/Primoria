@@ -35,9 +35,12 @@ const AnchorRequestSchema = z.object({
 // Out-of-library build: no KG anchor, just the learner's topic. The server
 // designs a free-form outline with one model call, then reuses the normal
 // lesson-job pipeline.
+// `topic` names the build in logs only (the course is built from the intake's
+// goal); the copilot falls back to the learner's whole query, which the intake
+// takes up to 1000 characters.
 const FreeformRequestSchema = z.object({
   intakeId: z.string().optional(),
-  topic: z.string().min(1).max(200),
+  topic: z.string().min(1).max(1000),
   language: z.string().min(1).optional(),
 }).strict();
 
@@ -60,7 +63,9 @@ async function handlePost(request: Request) {
     const ownerId = user?.id;
     if (!ownerId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const parsed = RequestSchema.parse(await request.json());
+    const body = RequestSchema.safeParse(await request.json().catch(() => null));
+    if (!body.success) return NextResponse.json({ error: "Invalid course request.", code: "invalid_request" }, { status: 400 });
+    const parsed = body.data;
     const prepared = parsed.intakeId ? await getCourseIntake(ownerId, parsed.intakeId) : null;
     if (!prepared?.intake.ready) return NextResponse.json({ error: "Complete your course background questions first.", code: "course_intake_required" }, { status: 409 });
     if (prepared.row.graphId && "graphId" in parsed && prepared.row.graphId !== parsed.graphId) return NextResponse.json({ error: "Course subject does not match your preparation." }, { status: 400 });
@@ -113,7 +118,9 @@ async function handlePost(request: Request) {
     return NextResponse.json({ courseId: course.id, lessonId: firstLesson.id, job, summary }, { status: 202 });
   } catch (error) {
     console.error("[learning/course]", error);
-    if (error instanceof z.ZodError || error instanceof InvalidCourseTopicAnchorError) {
+    // Only the anchor the client chose is its error; a validation failure
+    // further in (a model answer, say) is a failed build it can retry.
+    if (error instanceof InvalidCourseTopicAnchorError) {
       return NextResponse.json({ error: "The selected knowledge-graph topic is invalid." }, { status: 400 });
     }
     return NextResponse.json({ error: userFacingError(error) }, { status: 503 });

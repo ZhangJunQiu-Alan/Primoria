@@ -13,6 +13,7 @@ function read(path: string) {
 
 function main() {
   const view = read("src/components/course/code-block-view.tsx");
+  const drafts = read("src/components/course/code-drafts.ts");
   const blockRenderer = read("src/components/course/block-renderer.tsx");
   const detail = read("src/components/course/course-detail-client.tsx");
   const route = read("src/app/api/courses/[id]/blocks/[blockId]/route.ts");
@@ -25,7 +26,7 @@ function main() {
   assert(types.includes("originalCode?: string"), "CodeBlock type has originalCode field");
 
   // Run button only appears for runnable languages.
-  assert(view.includes("runnableLanguage(block.language)"), "view gates on runnable language");
+  assert(view.includes("const lang = runnableLanguage("), "view gates on runnable language");
   assert(view.includes("keep the read-only view"), "non-runnable languages stay read-only");
 
   // Editor + the three actions exist.
@@ -35,18 +36,21 @@ function main() {
   assert(view.includes("handleSave"), "view has save handler");
   assert(view.includes("正在加载运行环境"), "view surfaces the Pyodide loading status");
 
-  // Save persists via PATCH and tracks dirty/baseline.
-  assert(view.includes("method: \"PATCH\""), "save uses PATCH");
-  assert(view.includes("const dirty = code !== savedCode"), "view tracks unsaved edits");
-  // External block.code changes are adopted only when the editor is clean.
-  assert(view.includes("block.code !== synced.code || block.language !== synced.language"), "view syncs external block updates");
-  assert(view.includes("if (code === savedCode)"), "external sync preserves unsaved edits");
-  assert(view.includes("beforeunload"), "view warns on unsaved leave");
+  // Edits are a draft kept outside the editor, saved via PATCH from its base.
+  assert(drafts.includes("method: \"PATCH\""), "save uses PATCH");
+  assert(drafts.includes("draft.code !== draft.base.code || draft.uncertain !== null"), "a draft with edits or an unsettled save is unsaved");
+  // A rewrite is shown only when nothing would be lost (no unsaved work, no
+  // save on its way) and the reader's lesson is as new as the last save.
+  assert(drafts.includes("unsaved(draft) || draft.saving || (lessonVersion ?? 0) < draft.known"), "the editor shows the draft until it is safe to show the block");
+  assert(drafts.includes("beforeunload"), "unsaved drafts ask before the page is left");
+  assert(view.includes("runnableLanguage(draft ? draft.base.language : block.language)"), "a draft keeps its editor through a rewrite into another language");
+  assert(detail.includes("<CodeDraftRecovery course={course} />"), "the reader offers drafts whose block is gone");
 
   // Saved code is lifted into the parent course state (Copilot context + remount).
-  assert(view.includes("onSaved?.(lesson as Lesson)"), "view hands the stored lesson to the parent on save");
-  assert(view.includes("body: JSON.stringify({ type: \"code\", code: save.code, base: save.base })"), "save names the source it was made from");
+  assert(drafts.includes("target.onSaved?.(lesson as Lesson)"), "the stored lesson goes to the reader on save");
+  assert(drafts.includes("body: JSON.stringify({ type: \"code\", code: save.code, base: save.base })"), "save names the source it was made from");
   assert(blockRenderer.includes("onSaved={onLessonSaved}"), "block-renderer threads the save callback");
+  assert(blockRenderer.includes("lessonVersion={lessonVersion}"), "block-renderer threads the lesson version");
   assert(detail.includes("applySavedLesson(prev, lesson)") && detail.includes("onLessonSaved={applySaved}"), "course detail keeps the newer copy of a saved lesson");
 
   // Output panel renders stdout/stderr/images.

@@ -8676,6 +8676,33 @@ cpk-web-inspector {
   color: #b56474;
   border-top: 1px solid var(--line);
 }
+.course-code-save-error .course-code-btn.discard {
+  margin-left: 8px;
+}
+.code-draft-recovery {
+  display: grid;
+  gap: 12px;
+  margin: 0 auto 16px;
+  max-width: 760px;
+}
+.code-draft-recovery-item {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #e2c3ca;
+  border-radius: 12px;
+  background: #fbf3f4;
+  font-size: 13px;
+  color: #7a3a48;
+}
+.code-draft-recovery-item p {
+  margin: 0;
+}
+.code-draft-recovery-item pre {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+}
 .course-code-output {
   border-top: 1px solid var(--line);
   background: #1c1812;

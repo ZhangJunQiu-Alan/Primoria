@@ -23,6 +23,7 @@ import { learningDecisionAcceptLabel, learningDecisionHeadline } from "@/lib/cou
 import { formatMessage } from "@/lib/i18n/format";
 import { useT, msg } from "@/lib/i18n/client";
 import { isMaterialGraphId } from "@/lib/materials/types";
+import { CodeDraftRecovery } from "@/components/course/code-draft-recovery";
 
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 620;
@@ -895,6 +896,7 @@ export function CourseDetailClient({
           ) : null}
 
           <main className="lesson-stage" ref={stageRef} aria-live="polite">
+            <CodeDraftRecovery course={course} />
             <div className="lesson-page" key={currentBlockId ?? "pending"}>
               {currentBlock ? (
                 <div
@@ -916,6 +918,7 @@ export function CourseDetailClient({
                     courseId={course.id}
                     contentLanguage={course.language}
                     onLessonSaved={applySaved}
+                    lessonVersion={currentLesson?.version}
                     lessonGenerating={currentLesson?.status !== "generated"}
                     onPracticeStateChange={reportPracticeState}
                   />

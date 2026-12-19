@@ -5,7 +5,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { plannedBundleLessons } from "../ai/deepagent/course-generator";
 import { enqueueLessonGenerationJob } from "../courses/lesson-generation-jobs";
 import { materialGroundingKey } from "../courses/lesson-grounding";
-import { insertPlannedLesson } from "../courses/store";
+import { insertPlannedLesson, raiseCourseVersion } from "../courses/store";
 import type { Lesson } from "../courses/types";
 import type { DbOrTx } from "../db/client";
 import { courses, lessonGenerationJobs, lessons } from "../db/schema";
@@ -163,9 +163,11 @@ export async function reconcileFolderCourses(
   if (plan.remove.length > 0) {
     // Their jobs and checkpoints go with them (cascade): a worker holding one
     // finds its fence gone and writes nothing more.
-    await db
+    const gone = await db
       .delete(lessons)
-      .where(and(eq(lessons.ownerId, ownerId), inArray(lessons.id, plan.remove), sql`${lessons.status} <> 'generated'`));
+      .where(and(eq(lessons.ownerId, ownerId), inArray(lessons.id, plan.remove), sql`${lessons.status} <> 'generated'`))
+      .returning({ courseId: lessons.courseId });
+    for (const courseId of new Set(gone.map((row) => row.courseId))) await raiseCourseVersion(db, courseId);
   }
 
   const removed = new Set(plan.remove);

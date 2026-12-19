@@ -123,7 +123,7 @@ export function FolderQuiz({ folderId, ready, onFinished }: { folderId: string; 
                       </span>
                     ) : null}
                   </div>
-                  <p className="course-quiz-q-text"><CourseInlineMarkdown markdown={question.question} /></p>
+                  <div className="course-quiz-q-text"><CourseInlineMarkdown markdown={question.question} /></div>
                   <div className="course-quiz-choices" role="radiogroup" aria-label={question.question}>
                     {question.choices.map((choice) => {
                       const isSelected = selected === choice.id;

@@ -611,7 +611,10 @@ async function main() {
         ok(!late.ok && late.reason === "stale", `a learner save arriving after the rewrite is refused (${JSON.stringify(late)})`);
         const rewritten = await stored();
         ok(rewritten.block.language === "javascript" && rewritten.block.code === "console.log(2)", "the rewrite stays");
-        ok((await save("console.log(2)", py("console.log(2)"))).ok, "code already stored as given is a success whatever its base");
+        const js = (code: string) => ({ code, language: "javascript" });
+        ok((await save("console.log(2)", js("anything"))).ok, "code already stored as given is a success whatever its base source");
+        const heldInAnotherLanguage = await save("console.log(2)", py("print(2)"));
+        ok(!heldInAnotherLanguage.ok && heldInAnotherLanguage.reason === "stale", "the same source in another language does not hold a save");
         const sameSourceOtherLanguage = await save("console.log(3)", py("console.log(2)"));
         ok(!sameSourceOtherLanguage.ok && sameSourceOtherLanguage.reason === "stale", "the same source in another language is not the base");
 
@@ -630,6 +633,37 @@ async function main() {
         const turned = await save("x", { code: "console.log(5)", language: "javascript" });
         ok(!turned.ok && turned.reason === "block_changed", "a block that is no longer code is refused");
         ok(!(await courses.saveCodeBlockSource(courseId, "missing", { code: "x", base: py("y") }, ownerId)).ok, "a missing block is not found");
+      }
+
+      // Adding or removing a lesson raises the course's version, and a course
+      // is read with its lessons at one moment, so the reader can tell which
+      // of two snapshots has the newer lesson list.
+      {
+        const { ownerId, courseId, first, second } = await twoLessonCourse();
+        const courseVersion = async () => ((await sql`select version from courses where id = ${courseId}`)[0].version as number);
+        const start = await courseVersion();
+        const remediation = { id: `rem_${courseId}`, courseId, ownerId, topicId: null, title: "Again", role: "remediation" as const, sortKey: 1.5 };
+        await courses.insertPlannedLesson(remediation);
+        const added = await courseVersion();
+        ok(added > start, `adding a lesson raises the course version (${start} -> ${added})`);
+        await courses.insertPlannedLesson(remediation);
+        ok((await courseVersion()) === added, "inserting a lesson already there leaves it");
+        const snapshot = (await courses.getCourse(courseId, ownerId))!;
+        ok(snapshot.version === added && snapshot.lessons.some((lesson) => lesson.id === remediation.id), "a snapshot's version matches its lessons");
+
+        // A folder rebuild removes the lessons not written yet whose material
+        // is gone; the generated lesson stays, so does the course.
+        const { reconcileFolderCourses } = await import("../src/lib/materials/folder-course-reconcile");
+        const graphId = `gen_test_${courseId}`;
+        await sql`update courses set graph_id = ${graphId} where id = ${courseId}`;
+        await sql`update lessons set status = 'generated', blocks = ${sql.json([{ id: "t", type: "text", content: "kept" }])}, concept_ids = ${sql.json([])}, topic_id = null where id = ${first}`;
+        await sql`update lessons set status = 'planned', concept_ids = ${sql.json([])}, topic_id = null where id in ${sql([second, remediation.id])}`;
+        const result = await reconcileFolderCourses(getDb(), ownerId, { graphId, subject: "Test", topics: [] } as never);
+        ok(result.removed === 2 && result.remaining.includes(courseId), `the rebuild removes the planned lessons (${JSON.stringify(result)})`);
+        const removed = await courseVersion();
+        ok(removed > added, `removing lessons raises the course version (${added} -> ${removed})`);
+        const after = (await courses.getCourse(courseId, ownerId))!;
+        ok(after.version === removed && after.lessons.map((lesson) => lesson.id).join() === first, "the snapshot after has the lesson left");
       }
 
       // Every write of a lesson's blocks or status raises its version, so the

@@ -64,29 +64,31 @@ const LATEX_COMMANDS = new Set([
   "vec",
 ]);
 
+// Each override drops react-markdown's `node` (the syntax tree element), which
+// would otherwise be rendered as a node="[object Object]" attribute.
 const markdownComponents: Components = {
-  a({ children, ...props }) {
+  a({ children, node: _node, ...props }) {
     return (
       <a {...props} target="_blank" rel="noreferrer">
         {children}
       </a>
     );
   },
-  table({ children, ...props }) {
+  table({ children, node: _node, ...props }) {
     return (
       <div className="course-markdown-table-wrap">
         <table {...props}>{children}</table>
       </div>
     );
   },
-  pre({ children, ...props }) {
+  pre({ children, node: _node, ...props }) {
     return (
       <pre {...props} className="course-markdown-pre">
         {children}
       </pre>
     );
   },
-  code({ children, className, ...props }) {
+  code({ children, className, node: _node, ...props }) {
     const isInline = !className;
     return (
       <code {...props} className={isInline ? "course-markdown-inline-code" : className}>

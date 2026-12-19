@@ -47,10 +47,17 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   server last stored. A save made from an older version (the assistant
   rewrote the block, another save landed first), for a block now of another
   type, or in a lesson being written again is refused with 409 and writes
-  nothing; the learner's code stays in the editor, and a mind map says so. A
-  save whose outcome is unknown (the connection dropped, a server error, an
-  unreadable answer) is sent again as it was before anything newer; the
-  server takes a block that already holds the change as saved. A mind map
+  nothing; the learner's code stays in the editor (with "载入最新版本" to take
+  the new one), and a mind map says so. A save whose outcome is unknown (the
+  connection dropped, a server error, an unreadable answer) is sent again as
+  it was before anything newer; the server takes a block that already holds
+  the change (in the same language, for code) as saved. Code edits are a
+  per-tab draft kept outside the editor: it survives moving to another step,
+  a rewrite of the block into a language that cannot run here (the editor
+  stays), and a rewrite into another type or a removal (the reader offers the
+  code to copy); the editor shows the block as the reader has it only when
+  nothing would be lost (no unsaved edit, no save on its way or unsettled)
+  and the reader's lesson is as new as the draft's last save. A mind map
   saves one change at a time after a short pause, including undo and redo
   (which Mind Elixir does not report) and a topic still open for typing when
   the page is hidden or the step is left (Escape and an empty topic save
@@ -60,7 +67,13 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   Each save answers with its lesson as stored. Every write of a lesson's
   blocks or status raises the lesson's version, and the reader keeps the
   newer copy of each lesson whatever order answers arrive in (a save's
-  answer, a polled or assistant-updated course read before it). The
+  answer, a polled or assistant-updated course read before it). Adding or
+  removing a lesson (a remediation, a folder sync or rebuild) raises the
+  course's version, and a course is read with its lessons in one statement,
+  so an older course snapshot cannot drop a lesson added since or bring back
+  one removed since. Save answers stream past 1 MB (Vercel's buffered cap is
+  4.5 MB). Quiz questions holding code render in a block element, so the
+  server's markup hydrates unchanged. The
   assistant's rewrite and transformation are written only over the block
   they were made from (409 `block_changed` if a learner's save landed
   meanwhile; 404 if the block was removed). Python/JavaScript run in a

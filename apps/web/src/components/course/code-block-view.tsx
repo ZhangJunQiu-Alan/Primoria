@@ -1,38 +1,59 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { python } from "@codemirror/lang-python";
 import { javascript } from "@codemirror/lang-javascript";
 import type { CodeBlock, Lesson } from "@/lib/courses/types";
 import { CourseMarkdown } from "@/components/course/course-markdown";
 import { runnableLanguage, type RunPhase, type RunResult } from "@/lib/code-runner";
+import {
+  codeDraftKey,
+  discardCodeDraft,
+  editCodeDraft,
+  getCodeDraft,
+  pruneCodeDraft,
+  saveCodeDraft,
+  showsDraft,
+  subscribeCodeDrafts,
+  unsaved,
+  type CodeDraft,
+} from "@/components/course/code-drafts";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), { ssr: false });
-
-/** The source and language a save is made from (what the server held when
- * the editor last knew it). */
-type CodeBase = { code: string; language: string };
-type CodeSave = { code: string; base: CodeBase };
-
-const CONFLICT_MESSAGE = "这段代码在别处被改过（例如 AI 助手改写了它），这次保存没有生效。你的修改还在编辑器里：先复制它，再刷新页面查看最新版本。";
-const UNKNOWN_MESSAGE = "没有收到保存结果（网络中断），再点一次保存会重试。";
 
 function phaseLabel(phase: RunPhase): string {
   return phase === "loading-runtime" ? "正在加载运行环境…" : "运行中…";
 }
 
+/** The learner's draft of this block, if the editor shows one (see showsDraft). */
+function useShownDraft(key: string | null, lessonVersion: number | undefined): CodeDraft | null {
+  const draft = useSyncExternalStore(
+    subscribeCodeDrafts,
+    () => (key ? getCodeDraft(key) : undefined),
+    () => undefined,
+  );
+  return showsDraft(draft, lessonVersion) ? draft : null;
+}
+
 export function CodeBlockView({
   block,
   courseId,
+  lessonVersion,
   onSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
+  /** The version of the reader's copy of the block's lesson. */
+  lessonVersion?: number;
   /** Each save's lesson as stored, for the reader's copy of the course. */
   onSaved?: (lesson: Lesson) => void;
 }) {
-  const lang = runnableLanguage(block.language);
+  const key = courseId ? codeDraftKey(courseId, block.id) : null;
+  const draft = useShownDraft(key, lessonVersion);
+  // A draft keeps its editor, in the language it was written in, when the
+  // block is rewritten into one that cannot run here.
+  const lang = runnableLanguage(draft ? draft.base.language : block.language);
 
   if (!lang) {
     // Non-runnable languages (C, SQL, pseudocode, …) keep the read-only view.
@@ -47,72 +68,75 @@ export function CodeBlockView({
     );
   }
 
-  return <RunnableCodeBlock block={block} courseId={courseId} language={lang} onSaved={onSaved} />;
+  return (
+    <RunnableCodeBlock
+      block={block}
+      courseId={courseId}
+      draftKey={key}
+      draft={draft}
+      lessonVersion={lessonVersion}
+      language={lang}
+      onSaved={onSaved}
+    />
+  );
 }
 
 function RunnableCodeBlock({
   block,
   courseId,
+  draftKey,
+  draft,
+  lessonVersion,
   language,
   onSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
+  draftKey: string | null;
+  draft: CodeDraft | null;
+  lessonVersion?: number;
   language: "python" | "javascript";
-  /** Each save's lesson as stored, for the reader's copy of the course. */
   onSaved?: (lesson: Lesson) => void;
 }) {
   // The AI-generated original, used by "restore original". block.code may already
   // be a user edit (originalCode is backfilled on first save).
   const originalCode = useMemo(() => block.originalCode ?? block.code, [block.originalCode, block.code]);
 
-  const [code, setCode] = useState(block.code);
-  const [savedCode, setSavedCode] = useState(block.code);
+  // With a course, edits are a draft kept outside the editor (code-drafts.ts);
+  // shown while it has unsaved work, otherwise the block as the reader has it
+  // (so a rewrite is taken in only when nothing would be lost). Without one
+  // (a shared course), edits only run.
+  const [localCode, setLocalCode] = useState<string | null>(null);
+  const code = draftKey ? (draft ? draft.code : block.code) : (localCode ?? block.code);
+  const shownLanguage = draft ? draft.base.language : block.language;
   const [phase, setPhase] = useState<RunPhase | null>(null);
   const [output, setOutput] = useState<RunResult | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  // What a save is made from; and a save whose outcome is unknown, sent again
-  // as it was before anything newer.
-  const [base, setBase] = useState<CodeBase>({ code: block.code, language: block.language });
-  const [uncertain, setUncertain] = useState<CodeSave | null>(null);
 
-  // Adopt external changes to the block (AI-tutor revision, course refresh) but
-  // only when the editor is clean, so unsaved edits are never silently dropped
-  // (a save of them is then refused as made from an older version).
-  // Render-phase sync (React docs "adjusting state on prop change") avoids the
-  // extra render + flash a useEffect would cause.
-  const [synced, setSynced] = useState<CodeBase>({ code: block.code, language: block.language });
-  if (block.code !== synced.code || block.language !== synced.language) {
-    setSynced({ code: block.code, language: block.language });
-    if (code === savedCode) {
-      setCode(block.code);
-      setSavedCode(block.code);
-      setBase({ code: block.code, language: block.language });
-    }
-  }
-
-  // A save whose outcome is unknown counts as unsaved until it is settled.
-  const dirty = code !== savedCode || uncertain !== null;
+  const dirty = !!draft && unsaved(draft);
+  const saving = !!draft?.saving;
   const running = phase !== null;
-  const canSave = !!courseId && dirty && !saving;
+  const canSave = !!courseId && !!draftKey && dirty && !saving;
   const canRestore = code !== originalCode;
+
+  // A draft the reader has caught up with is forgotten.
+  useEffect(() => {
+    if (!draftKey) return;
+    pruneCodeDraft(draftKey, lessonVersion);
+    return () => pruneCodeDraft(draftKey, lessonVersion);
+  }, [draftKey, lessonVersion, draft]);
 
   const extensions = useMemo(
     () => [language === "python" ? python() : javascript()],
     [language],
   );
 
-  // Warn on tab close / refresh / back-navigation when there are unsaved edits.
-  useEffect(() => {
-    if (!dirty) return;
-    function handler(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
+  const handleChange = useCallback((next: string) => {
+    if (!draftKey) {
+      setLocalCode(next);
+      return;
     }
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty]);
+    editCodeDraft(draftKey, next, draft ? null : { base: { code: block.code, language: block.language }, known: lessonVersion ?? 0 });
+  }, [block.code, block.language, draft, draftKey, lessonVersion]);
 
   const handleRun = useCallback(async () => {
     setOutput(null);
@@ -128,73 +152,14 @@ function RunnableCodeBlock({
     }
   }, [code, language]);
 
-  const handleSave = useCallback(async () => {
-    if (!courseId) return;
-    setSaving(true);
-    setSaveError(null);
-    // Saved: what the server now holds. Refused: nothing was written (the
-    // message says why). Unknown: it may have landed.
-    const send = async (save: CodeSave): Promise<CodeBase | "refused" | "unknown"> => {
-      let res: Response;
-      try {
-        res = await fetch(`/api/courses/${courseId}/blocks/${block.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "code", code: save.code, base: save.base }),
-        });
-      } catch {
-        setSaveError(UNKNOWN_MESSAGE);
-        return "unknown";
-      }
-      const data = (await res.json().catch(() => null)) as
-        | { error?: string; block?: Partial<CodeBlock>; lesson?: Partial<Lesson> }
-        | null;
-      if (res.ok) {
-        const saved = data?.block;
-        const lesson = data?.lesson;
-        if (
-          !saved || saved.id !== block.id || saved.type !== "code" || typeof saved.code !== "string" || typeof saved.language !== "string"
-          || !lesson || typeof lesson.id !== "string" || !Array.isArray(lesson.blocks)
-        ) {
-          setSaveError(UNKNOWN_MESSAGE);
-          return "unknown";
-        }
-        // The lesson as stored: the reader keeps whichever copy is newer.
-        onSaved?.(lesson as Lesson);
-        return { code: saved.code, language: saved.language };
-      }
-      setSaveError(res.status === 409 ? CONFLICT_MESSAGE : data?.error ?? `保存失败（${res.status}）`);
-      return res.status >= 500 ? "unknown" : "refused";
-    };
-    try {
-      let from = base;
-      if (uncertain) {
-        const settled = await send(uncertain);
-        if (settled === "unknown") return;
-        setUncertain(null);
-        if (settled === "refused") return;
-        from = settled;
-        setBase(settled);
-        setSavedCode(settled.code);
-        // The code as stored (characters Postgres cannot hold are dropped).
-        setCode((current) => (current === uncertain.code ? settled.code : current));
-      }
-      if (code === from.code) return;
-      const request = { code, base: from };
-      const result = await send(request);
-      if (result === "unknown") setUncertain(request);
-      if (typeof result !== "object") return;
-      setBase(result);
-      setSavedCode(result.code);
-      setCode((current) => (current === request.code ? result.code : current));
-    } finally {
-      setSaving(false);
-    }
-  }, [base, block.id, code, courseId, onSaved, uncertain]);
+  const handleSave = useCallback(() => {
+    if (!courseId || !draftKey) return;
+    void saveCodeDraft(draftKey, { courseId, blockId: block.id, onSaved });
+  }, [block.id, courseId, draftKey, onSaved]);
 
   const handleRestore = useCallback(() => {
-    setCode(originalCode);
-  }, [originalCode]);
+    handleChange(originalCode);
+  }, [handleChange, originalCode]);
 
   return (
     <>
@@ -205,14 +170,14 @@ function RunnableCodeBlock({
             value={code}
             extensions={extensions}
             editable={!running}
-            onChange={setCode}
+            onChange={handleChange}
             basicSetup={{ lineNumbers: true, highlightActiveLine: false, foldGutter: false }}
             height="auto"
           />
         </div>
 
         <div className="course-code-toolbar">
-          <span className="course-code-lang">{block.language}</span>
+          <span className="course-code-lang">{shownLanguage}</span>
           <div className="course-code-actions">
             <button type="button" className="course-code-btn run" onClick={handleRun} disabled={running}>
               {running ? phaseLabel(phase!) : "▶ 运行"}
@@ -232,7 +197,16 @@ function RunnableCodeBlock({
           </div>
         </div>
 
-        {saveError ? <div className="course-code-save-error">{saveError}</div> : null}
+        {draft?.error ? (
+          <div className="course-code-save-error">
+            {draft.error}
+            {draft.conflict && draftKey ? (
+              <button type="button" className="course-code-btn discard" onClick={() => discardCodeDraft(draftKey)} disabled={saving}>
+                载入最新版本
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {(output || running) && (
           <OutputPanel output={output} running={running} phase={phase} />

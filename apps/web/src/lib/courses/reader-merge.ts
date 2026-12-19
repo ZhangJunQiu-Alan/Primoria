@@ -7,26 +7,42 @@ import type { Course, Lesson } from "./types";
 // copies of a lesson the one with the higher version is the newer. Copies of
 // one version hold the same blocks: a snapshot is then taken (it can carry
 // later progress or titles, which leave the version alone), a save's answer
-// is not (it can only be as old).
+// is not (it can only be as old). Likewise every addition or removal of a
+// lesson raises the course's version (read with its lessons at one moment),
+// so of two snapshots the one with the higher course version has the newer
+// lesson list.
 
 const versionOf = (lesson: Lesson) => lesson.version ?? 1;
+const courseVersionOf = (course: Course) => course.version ?? 1;
 
-/** A server snapshot of the course, keeping any lesson the reader already
- * holds at a higher version (a save it was told of after the snapshot was
- * read). Lessons the snapshot no longer has are gone. */
-export function mergeCourseSnapshot(held: Course, incoming: Course): Course {
-  if (held.id !== incoming.id) return incoming;
-  const heldLessons = new Map(held.lessons.map((lesson) => [lesson.id, lesson]));
-  let kept = false;
-  const lessons = incoming.lessons.map((lesson) => {
-    const mine = heldLessons.get(lesson.id);
-    if (mine && versionOf(mine) > versionOf(lesson)) {
-      kept = true;
-      return mine;
+/** Each lesson of `lessons` replaced by the other copy's when that is newer. */
+function newerLessons(lessons: Lesson[], other: Lesson[]): { lessons: Lesson[]; replaced: boolean } {
+  const others = new Map(other.map((lesson) => [lesson.id, lesson]));
+  let replaced = false;
+  const merged = lessons.map((lesson) => {
+    const theirs = others.get(lesson.id);
+    if (theirs && versionOf(theirs) > versionOf(lesson)) {
+      replaced = true;
+      return theirs;
     }
     return lesson;
   });
-  return kept ? { ...incoming, lessons } : incoming;
+  return { lessons: merged, replaced };
+}
+
+/** A server snapshot of the course, keeping any lesson the reader already
+ * holds at a higher version (a save it was told of after the snapshot was
+ * read). A snapshot older than the reader's course (a lower course version)
+ * changes no lesson list: a lesson added since stays, one removed since stays
+ * gone; only newer copies of lessons are taken from it. */
+export function mergeCourseSnapshot(held: Course, incoming: Course): Course {
+  if (held.id !== incoming.id) return incoming;
+  if (courseVersionOf(held) > courseVersionOf(incoming)) {
+    const merged = newerLessons(held.lessons, incoming.lessons);
+    return merged.replaced ? { ...held, lessons: merged.lessons } : held;
+  }
+  const merged = newerLessons(incoming.lessons, held.lessons);
+  return merged.replaced ? { ...incoming, lessons: merged.lessons } : incoming;
 }
 
 /** A lesson as a save stored it, if newer than the reader's copy (and the

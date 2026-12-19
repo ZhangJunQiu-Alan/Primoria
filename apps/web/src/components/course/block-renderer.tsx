@@ -42,6 +42,7 @@ type RendererVariant = "tool" | "course";
 type CodeBlockRunnerProps = {
   block: CodeBlock;
   courseId?: string;
+  lessonVersion?: number;
   onSaved?: (lesson: Lesson) => void;
 };
 type MindMapBlockRendererProps = {
@@ -134,6 +135,7 @@ export function BlockRenderer({
   block,
   courseId,
   onLessonSaved,
+  lessonVersion,
   contentLanguage,
   lessonGenerating = false,
   onPracticeStateChange,
@@ -142,6 +144,8 @@ export function BlockRenderer({
   courseId?: string;
   /** A block saved by the learner: its lesson as stored. */
   onLessonSaved?: (lesson: Lesson) => void;
+  /** The version of the reader's copy of the block's lesson. */
+  lessonVersion?: number;
   contentLanguage?: string | null;
   /** The lesson is still a preview: its quizzes cannot be submitted yet. */
   lessonGenerating?: boolean;
@@ -153,7 +157,7 @@ export function BlockRenderer({
   if (block.type === "transfer") return <TransferBlockView block={block} />;
   if (block.type === "visual") return <VisualBlockView block={block} />;
   if (block.type === "image") return <ImageBlockView block={block} />;
-  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} onLessonSaved={onLessonSaved} />;
+  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} lessonVersion={lessonVersion} onLessonSaved={onLessonSaved} />;
   if (block.type === "quiz") {
     // Keyed by its questions too: a quiz the writer rewrote under the same id
     // starts over instead of keeping answers chosen for other questions.
@@ -376,16 +380,18 @@ function ImageBlockView({ block }: { block: ImageBlock }) {
 function CodeBlockView({
   block,
   courseId,
+  lessonVersion,
   onLessonSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
+  lessonVersion?: number;
   /** A block saved by the learner: its lesson as stored. */
   onLessonSaved?: (lesson: Lesson) => void;
 }) {
   return (
     <BlockShell kind="code" title={block.title}>
-      <CodeBlockRunner block={block} courseId={courseId} onSaved={onLessonSaved} />
+      <CodeBlockRunner block={block} courseId={courseId} lessonVersion={lessonVersion} onSaved={onLessonSaved} />
     </BlockShell>
   );
 }
@@ -827,7 +833,9 @@ function QuestionView({
           </span>
         )}
       </div>
-      <p className="course-quiz-q-text"><CourseInlineMarkdown markdown={question.question} /></p>
+      {/* A div: a question can hold a code block, and a <pre> inside a <p> is
+          moved out of it by the HTML parser (a hydration mismatch). */}
+      <div className="course-quiz-q-text"><CourseInlineMarkdown markdown={question.question} /></div>
 
       {question.kind === "single" && (
         <SingleChoiceView

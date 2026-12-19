@@ -151,7 +151,9 @@ export function saveCodeBlockSource(
 ): Promise<LearnerSaveResult<CodeBlock>> {
   return saveLearnerBlock<CodeBlock>(courseId, blockId, {
     type: "code",
-    holds: (current) => current.code === input.code,
+    // A save keeps the block's language: a block in another language does not
+    // hold it, even with the same source.
+    holds: (current) => current.code === input.code && current.language === input.base.language,
     startedFrom: (current) => current.code === input.base.code && current.language === input.base.language,
     apply: (current) => ({ ...current, code: input.code, originalCode: current.originalCode ?? current.code }),
   }, ownerId);
@@ -484,8 +486,16 @@ export async function insertPlannedLesson(input: {
     })
     .onConflictDoNothing({ target: lessonsTable.id })
     .returning();
+  if (rows[0]) await raiseCourseVersion(db, input.courseId);
   const row = rows[0] ?? (await db.select().from(lessonsTable).where(eq(lessonsTable.id, input.id)).limit(1))[0];
   return rowToLesson(row);
+}
+
+/** A course's lessons were added or removed: its version is raised in the
+ * same transaction (the caller holds the course lock), so of two snapshots of
+ * a course the one with the higher version has the newer lesson list. */
+export async function raiseCourseVersion(db: DbOrTx, courseId: string): Promise<void> {
+  await db.update(coursesTable).set({ version: sql`${coursesTable.version} + 1` }).where(eq(coursesTable.id, courseId));
 }
 
 /** Owner-scoped lesson progress transition. Used when a lesson is implicitly
@@ -624,12 +634,16 @@ async function saveCourseToDb(course: Course, ownerId: string, db?: DbOrTx) {
   await (db ? write(db) : getDb().transaction(write));
 }
 
+/** The course and its lessons in one statement, so they are read at one
+ * moment: its version then matches its lesson list (see raiseCourseVersion). */
 async function getCourseFromDb(id: string, ownerId: string, db: DbOrTx = getDb()): Promise<Course | undefined> {
-  const rows = await db.select().from(coursesTable).where(eq(coursesTable.id, id)).limit(1);
-  const row = rows[0];
-  if (!row || row.ownerId !== ownerId) return undefined;
-  const lessonRows = await db.select().from(lessonsTable).where(eq(lessonsTable.courseId, id));
-  return rowToCourse(row, lessonRows);
+  const rows = await db
+    .select({ course: coursesTable, lesson: lessonsTable })
+    .from(coursesTable)
+    .leftJoin(lessonsTable, eq(lessonsTable.courseId, coursesTable.id))
+    .where(and(eq(coursesTable.id, id), eq(coursesTable.ownerId, ownerId)));
+  if (!rows[0]) return undefined;
+  return rowToCourse(rows[0].course, rows.flatMap((row) => (row.lesson ? [row.lesson] : [])));
 }
 
 async function listCourseSummariesFromDb(ownerId: string, options: { includeArchived?: boolean } = {}): Promise<CourseSummary[]> {
