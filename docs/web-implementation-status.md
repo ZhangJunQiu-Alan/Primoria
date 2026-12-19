@@ -388,6 +388,26 @@ polling; return HTTP 429 with `Retry-After` when an applicable limit is reached.
 Existing auth and interactive-component limits remain in place; quotas for the
 other AI endpoints have not been decided or implemented.
 
+### Known open review findings — 2026-12-19
+
+User decision: ship the serverless branch with three findings from the last
+code review left open (narrow timings, no data reaches the public repository).
+
+1. Code-block conflict recovery: when a save is refused with the current
+   lesson attached and the learner leaves and reopens the lesson before that
+   refusal arrives, the reopened page may hold an older copy; "Load the latest
+   version" then drops the draft without that copy being brought up to date.
+   Fix: check the open reader for the refused lesson's version when the draft
+   is dropped, and read the latest version again when it does not hold it.
+2. The recovery panel's Discard button stays enabled while "Load the latest
+   version" is still reading, and does nothing until that read ends. Fix:
+   disable it while loading.
+3. `backup-verify.sh` checks the inherited `TMPDIR` before downloading, while
+   the restore drill resolves `TMPDIR` again after sourcing its backup
+   environment file. A `TMPDIR` inside the checkout set only in that file is
+   refused by the drill after the download, not before (the dump still never
+   lands in the checkout).
+
 ### Course preparation and product hardening
 
 Tutor-triggered course preparation shares browser deadlines in
