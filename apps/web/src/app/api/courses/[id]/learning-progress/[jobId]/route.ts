@@ -125,8 +125,9 @@ async function handlePost(request: Request, context: { params: Promise<{ id: str
         ownerId,
         topicId: target.topicId,
         conceptIds: target.conceptIds,
-        title: decision.proposedTitle ?? "补救练习",
-        description: decision.reason ? `针对前一节练习结果补强：${decision.reason}` : "针对前一节练习暴露的问题补强关键概念。",
+        // The decider wrote both in the course's language.
+        title: decision.proposedTitle ?? (/[\u4e00-\u9fff]/u.test(decision.reason) ? "补救练习" : "Review lesson"),
+        description: decision.reason || null,
         role: "remediation",
         // Placed by the course as it is now: the decision's proposed key was
         // computed when it was made, and lessons may have been added since.

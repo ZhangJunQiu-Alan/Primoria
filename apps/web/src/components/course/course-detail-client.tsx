@@ -821,6 +821,8 @@ export function CourseDetailClient({
       <div className="course-detail-layout sidebar-collapsed">
         <div className="course-detail-main">
           <div className="lesson-reader">
+            {/* Code edited in the course before it went is offered to copy. */}
+            <CodeDraftRecovery course={course} removed />
             <div className="lesson-pending" role="status">
               <h2>{t.courseRemovedTitle}</h2>
               <p>{t.courseRemovedCopy}</p>

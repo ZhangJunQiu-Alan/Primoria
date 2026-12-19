@@ -71,5 +71,6 @@ async function applyPatch(courseId: string, blockId: string, body: z.infer<typeo
     block_changed: `This block is no longer ${body.type === "code" ? "code" : "a mind map"}. Reload to see the latest version.`,
     lesson_generating: "This lesson is being written again. Reload once it is ready.",
   }[result.reason];
-  return NextResponse.json({ error: refusal, code: result.reason }, { status: 409 });
+  // With the lesson as it is now, for the reader (streamed like a save's).
+  return jsonResponse({ error: refusal, code: result.reason, lesson: result.lesson }, { status: 409 });
 }

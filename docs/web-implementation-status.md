@@ -47,17 +47,23 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   server last stored. A save made from an older version (the assistant
   rewrote the block, another save landed first), for a block now of another
   type, or in a lesson being written again is refused with 409 and writes
-  nothing; the learner's code stays in the editor (with "载入最新版本" to take
-  the new one), and a mind map says so. A save whose outcome is unknown (the
+  nothing; the refusal carries the lesson as the server holds it, the
+  learner's code stays in the editor (with "Load the latest version" to take
+  the server's code, even when no snapshot reached the reader), and a mind
+  map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
   the change (in the same language, for code) as saved. Code edits are a
   per-tab draft kept outside the editor: it survives moving to another step,
   a rewrite of the block into a language that cannot run here (the editor
-  stays), and a rewrite into another type or a removal (the reader offers the
-  code to copy); the editor shows the block as the reader has it only when
-  nothing would be lost (no unsaved edit, no save on its way or unsettled)
-  and the reader's lesson is as new as the draft's last save. A mind map
+  stays), and a rewrite into another type, a removal, or the removal of the
+  whole course (the reader offers the code to copy); the editor shows the
+  block as the reader has it only when nothing would be lost (no unsaved
+  edit, no save on its way, unsettled or refused) and the reader's lesson is
+  as new as the draft's last save. The editor takes in a new value in the
+  commit that shows it, so keys typed in the same moment go to what is shown
+  (tests run the shipped `@uiw/react-codemirror`). A lesson id recreated after
+  its lesson was removed (folder sync) is ordered by creation time first. A mind map
   saves one change at a time after a short pause, including undo and redo
   (which Mind Elixir does not report) and a topic still open for typing when
   the page is hidden or the step is left (Escape and an empty topic save
@@ -159,7 +165,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   `/weekly-report` event-based weekly totals, daily activity, best day, and
   courses worked on. Planned learning minutes are course estimates, not measured
   time spent. Neither page is an automated email report.
-- Chinese/English interface dictionaries and separate content-language handling.
+- Chinese/English interface dictionaries and separate content-language handling:
+  labels inside a lesson's blocks (code runner, worksheet, transfer, image,
+  quiz) follow the course's language; Tutor cards follow the interface.
 
 Temporary chat quizzes do not write course mastery. Folder quizzes write
 rolling-window mastery without question XP; their mastery transitions can count
@@ -317,7 +325,9 @@ regressions are recorded in `docs/knowledge-graph/learning-goal-routing.md`.
 The fixture covers all 31 runtime graphs, including bilingual labels and manual
 boundary coverage for the 10 China/Singapore graphs. The curriculum gate keeps
 shared school subjects behind explicit goal context, explicit learner facts, or
-clarification before course creation.
+clarification before course creation. Subjects are read from the learner's own
+goal: intake answers added to it (such as "Math or science coursework") can
+narrow the curriculum but do not name a second subject.
 
 ## Remaining hardening
 

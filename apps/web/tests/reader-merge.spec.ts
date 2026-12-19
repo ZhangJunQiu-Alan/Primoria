@@ -102,3 +102,29 @@ describe("the lesson list of a course given to the reader", () => {
     expect(merged.version).toBe(6);
   });
 });
+
+describe("a lesson id that comes back after its lesson was removed", () => {
+  // Folder sync derives a lesson's id from its concepts: a lecture taken out
+  // and put back recreates the lesson under the same id, its version starting
+  // over. The later creation is the lesson that exists now.
+  const created = (at: number, entry: Lesson) => ({ ...entry, createdAt: at }) as Lesson;
+  const removedPreview = created(1000, { ...lesson("s", 4, "old preview"), status: "generating" } as Lesson);
+  const recreated = created(2000, { ...lesson("s", 1, "planned again"), status: "planned", blocks: null } as unknown as Lesson);
+
+  it("takes the recreated lesson from a newer snapshot over the removed one's higher version", () => {
+    const merged = mergeCourseSnapshot(at(3, removedPreview), at(5, recreated));
+    expect(merged.lessons[0]).toBe(recreated);
+  });
+
+  it("keeps the recreated lesson when an older snapshot still has the removed one", () => {
+    const held = at(5, recreated);
+    expect(mergeCourseSnapshot(held, at(3, removedPreview))).toBe(held);
+  });
+
+  it("takes a save of the recreated lesson, and not a late save of the removed one", () => {
+    const savedRecreated = created(2000, lesson("s", 2, "recreated, written"));
+    expect(textOf(applySavedLesson(at(5, removedPreview), savedRecreated), "s")).toBe("recreated, written");
+    const held = at(5, recreated);
+    expect(applySavedLesson(held, created(1000, lesson("s", 5, "late save of the removed lesson")))).toBe(held);
+  });
+});

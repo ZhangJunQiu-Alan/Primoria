@@ -146,6 +146,7 @@ function ChatQuizCard({
   description,
   questions,
 }: RenderChatQuizArgs) {
+  const t = useT();
   const [state, setState] = useState<ChatQuizState>({ phase: "answering", selections: {} });
 
   const setSelection = useCallback((questionId: string, value: ChatQuizSelection) => {
@@ -167,7 +168,7 @@ function ChatQuizCard({
 
   return (
     <div className="primoria-copilot-tool">
-      <section className="course-chat-quiz" aria-label={title || "自测"}>
+      <section className="course-chat-quiz" aria-label={title || t.tutor.chatQuiz.label}>
         {description ? <p className="course-chat-quiz-intro">{description}</p> : null}
         <div className="course-chat-quiz-list course-quiz">
           {questions.map((question, index) => (
@@ -182,12 +183,12 @@ function ChatQuizCard({
           ))}
           {state.phase === "answering" ? (
             <button type="button" className="course-quiz-submit" disabled={!allAnswered} onClick={submit}>
-              提交答案
+              {t.tutor.chatQuiz.submit}
             </button>
           ) : (
             <div className="course-quiz-score">
-              得分：{state.score} / {questions.length}
-              {state.score === questions.length ? " 全部正确" : ""}
+              {msg(t.tutor.chatQuiz.score, { score: state.score, total: questions.length })}
+              {state.score === questions.length ? ` ${t.tutor.chatQuiz.allCorrect}` : ""}
             </div>
           )}
         </div>
@@ -209,6 +210,8 @@ function ChatQuizQuestionView({
   submitted: boolean;
   onSelect: (questionId: string, value: ChatQuizSelection) => void;
 }) {
+  const t = useT();
+  const copy = t.tutor.chatQuiz;
   const correct = submitted ? isChatQuizCorrect(question, selection) : null;
 
   return (
@@ -216,11 +219,11 @@ function ChatQuizQuestionView({
       <div className="course-quiz-q-header">
         <span className="course-quiz-q-index">{index + 1}</span>
         <span className="course-quiz-q-kind">
-          {question.kind === "single" ? "单选" : question.kind === "multi" ? "多选" : "判断"}
+          {question.kind === "single" ? copy.single : question.kind === "multi" ? copy.multi : copy.truefalse}
         </span>
         {submitted ? (
           <span className={`course-quiz-q-result ${correct ? "correct" : "wrong"}`}>
-            {correct ? "✓ 正确" : "✗ 错误"}
+            {correct ? copy.correct : copy.wrong}
           </span>
         ) : null}
       </div>
@@ -282,7 +285,7 @@ function ChatQuizQuestionView({
                 className={`course-quiz-choice ${isSelected ? "selected" : ""} ${isCorrectChoice ? "correct" : ""} ${isWrongSelection ? "wrong" : ""}`}
                 onClick={() => onSelect(question.id, value)}
               >
-                {value ? "正确 ✓" : "错误 ✗"}
+                {value ? copy.true : copy.false}
               </button>
             );
           })}
@@ -564,7 +567,7 @@ class LearningGoalTask {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query: this.intake?.goal ?? this.query, graphId: this.graphId, language: this.intake?.language ?? detectKgLanguage(this.query) }),
+          body: JSON.stringify({ query: this.intake?.goal ?? this.query, learnerGoal: this.query, graphId: this.graphId, language: this.intake?.language ?? detectKgLanguage(this.query) }),
         },
         LEARNING_GOAL_POSITION_TIMEOUT_MS,
       );
@@ -597,7 +600,7 @@ class LearningGoalTask {
       if (plan?.branch === "fallback" || plan?.branch !== "positioned" || !plan.courseContext) {
         removePendingCourseBuild(this.pendingBuildId);
         this.update({
-          message: plan?.message || "无法定位这个学习目标，请重新输入更具体的内容。",
+          message: typeof plan?.message === "string" && plan.message ? plan.message : "",
           phase: "fallback",
         });
         return;
@@ -918,7 +921,7 @@ function LearningGoalCard({ query, graphId }: { query?: string; graphId?: string
         <div className="tool-card status-card">
           <div className="tool-title">
             <span className="tool-dot" />
-            <span>选择一个学科开始</span>
+            <span>{t.tutor.pickSubject}</span>
           </div>
           <div className="visualizer">
             {message ? <span className="tool-note kg-clarify-message">{message}</span> : null}
@@ -951,7 +954,7 @@ function LearningGoalCard({ query, graphId }: { query?: string; graphId?: string
   }
 
   if (phase === "fallback" || phase === "error") {
-    const errorMessage = errorCode ? t.tutor.courseBuildErrors[errorCode] : message;
+    const errorMessage = errorCode ? t.tutor.courseBuildErrors[errorCode] : message || t.tutor.goalNotPlaced;
     return (
       <div className="message-row tool">
         <div className="tool-card status-card">

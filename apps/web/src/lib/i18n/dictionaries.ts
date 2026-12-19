@@ -139,6 +139,9 @@ export const dictionaries = {
       lessonReadyCopy: "课程已创建，「{title}」可以开始学习。",
       thisLesson: "这一节课",
       retryCourseBuild: "重试建课",
+      pickSubject: "选择一个学科开始",
+      goalNotPlaced: "无法定位这个学习目标，请重新输入更具体的内容。",
+      chatQuiz: { label: "自测", submit: "提交答案", score: "得分：{score} / {total}", allCorrect: "全部正确", single: "单选", multi: "多选", truefalse: "判断", correct: "✓ 正确", wrong: "✗ 错误", true: "正确 ✓", false: "错误 ✗" },
       courseBuildErrors: {
         positioning_timeout: "学习目标定位超时，请重试。",
         positioning_failed: "暂时无法定位这个学习目标，请重试。",
@@ -1371,6 +1374,9 @@ export const dictionaries = {
       lessonReadyCopy: "The course was created and {title} is ready to learn.",
       thisLesson: "this lesson",
       retryCourseBuild: "Retry course creation",
+      pickSubject: "Pick a subject to start",
+      goalNotPlaced: "Primoria could not place this learning goal. Try describing it more specifically.",
+      chatQuiz: { label: "Self-check", submit: "Submit answers", score: "Score: {score} / {total}", allCorrect: "All correct", single: "Single choice", multi: "Multiple choice", truefalse: "True or false", correct: "✓ Correct", wrong: "✗ Incorrect", true: "True ✓", false: "False ✗" },
       courseBuildErrors: {
         positioning_timeout: "Learning-goal positioning timed out. Try again.",
         positioning_failed: "Primoria could not position this learning goal. Try again.",

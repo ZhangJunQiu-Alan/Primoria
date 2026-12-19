@@ -37,6 +37,7 @@ import { achievementByCode, LEVELS, type AchievementCode, type LevelCode } from 
 import { quizDefinitionDigest } from "@/lib/courses/quiz-definition";
 import { InteractiveVisualization } from "@/components/generative-ui/interactive-visualization";
 import { useInteractiveT } from "@/components/generative-ui/interactive/i18n";
+import { ContentLanguageContext, fill, useBlockCopy } from "@/components/course/block-copy";
 
 type RendererVariant = "tool" | "course";
 type CodeBlockRunnerProps = {
@@ -152,6 +153,38 @@ export function BlockRenderer({
   /** What the reader's Check button can do for this quiz now. */
   onPracticeStateChange?: (blockId: string, state: PracticeState) => void;
 }) {
+  return (
+    <ContentLanguageContext.Provider value={contentLanguage ?? null}>
+      <BlockView
+        block={block}
+        courseId={courseId}
+        onLessonSaved={onLessonSaved}
+        lessonVersion={lessonVersion}
+        contentLanguage={contentLanguage}
+        lessonGenerating={lessonGenerating}
+        onPracticeStateChange={onPracticeStateChange}
+      />
+    </ContentLanguageContext.Provider>
+  );
+}
+
+function BlockView({
+  block,
+  courseId,
+  onLessonSaved,
+  lessonVersion,
+  contentLanguage,
+  lessonGenerating,
+  onPracticeStateChange,
+}: {
+  block: CourseBlock;
+  courseId?: string;
+  onLessonSaved?: (lesson: Lesson) => void;
+  lessonVersion?: number;
+  contentLanguage?: string | null;
+  lessonGenerating: boolean;
+  onPracticeStateChange?: (blockId: string, state: PracticeState) => void;
+}) {
   if (block.type === "text") return <TextBlockView block={block} />;
   if (block.type === "analogy") return <AnalogyBlockView block={block} />;
   if (block.type === "transfer") return <TransferBlockView block={block} />;
@@ -180,10 +213,11 @@ export function BlockRenderer({
 
 function UnknownBlockView({ block }: { block: CourseBlock }) {
   const unknown = block as { type: string; title?: string };
+  const [before, after = ""] = useBlockCopy().unknownType.split("{type}");
   return (
     <BlockShell kind="unknown" title={unknown.title}>
       <p className="course-block-fallback-note">
-        此内容类型(<code>{unknown.type}</code>)暂不支持显示，请更新到最新版本后再查看。
+        {before}<code>{unknown.type}</code>{after}
       </p>
     </BlockShell>
   );
@@ -240,23 +274,24 @@ function AnalogyBlockView({ block }: { block: AnalogyBlock }) {
 }
 
 function TransferBlockView({ block }: { block: TransferBlock }) {
+  const copy = useBlockCopy();
   return (
     <BlockShell kind="transfer" title={block.title}>
       <div className="course-block-transfer">
-        <div className="course-transfer-path" aria-label="迁移路径">
+        <div className="course-transfer-path" aria-label={copy.transferPath}>
           <span className="course-transfer-node">
-            <em>来源</em>
+            <em>{copy.transferFrom}</em>
             <CourseInlineMarkdown markdown={block.fromDomain} className="course-transfer-domain" />
           </span>
           <span className="course-transfer-arrow" aria-hidden="true">→</span>
           <span className="course-transfer-node">
-            <em>迁移到</em>
+            <em>{copy.transferTo}</em>
             <CourseInlineMarkdown markdown={block.toDomain} className="course-transfer-domain" />
           </span>
         </div>
         <CourseMarkdown markdown={block.explanation} className="course-transfer-explanation" />
         <div className="course-transfer-example">
-          <span className="course-transfer-example-label">示例</span>
+          <span className="course-transfer-example-label">{copy.example}</span>
           <CourseMarkdown markdown={block.example} className="course-transfer-example-body" />
         </div>
       </div>
@@ -345,14 +380,15 @@ function CourseVisualFrame({ children }: { children: React.ReactNode }) {
 
 function ImageBlockView({ block }: { block: ImageBlock }) {
   const failed = block.status === "error" || !block.imageUrl;
+  const copy = useBlockCopy();
   return (
     <BlockShell kind="image" title={block.title}>
       <figure className="course-image-block">
         {failed ? (
-          <div className="course-image-error" role="img" aria-label={block.alt || "图片生成失败"}>
+          <div className="course-image-error" role="img" aria-label={block.alt || copy.imageFailed}>
             <span className="course-image-error-icon" aria-hidden="true">⚠</span>
             <span className="course-image-error-text">
-              图片生成失败{block.errorMessage ? `：${block.errorMessage}` : ""}
+              {copy.imageFailed}{block.errorMessage ? `: ${block.errorMessage}` : ""}
             </span>
           </div>
         ) : (
@@ -1029,19 +1065,20 @@ function ShortAnswerView({
   revealed: boolean;
   onChange: (val: string) => void;
 }) {
+  const copy = useBlockCopy();
   return (
     <div className="worksheet-item-body">
       <CourseMarkdown markdown={item.prompt} className="worksheet-prompt" />
       <textarea
         className="worksheet-textarea"
-        placeholder="在这里写下你的答案…"
+        placeholder={copy.answerPlaceholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         rows={item.kind === "problem" ? 5 : 3}
       />
       {revealed && item.sampleAnswer && (
         <div className="worksheet-sample-answer">
-          <span className="worksheet-sample-label">参考答案</span>
+          <span className="worksheet-sample-label">{copy.sampleAnswer}</span>
           <CourseMarkdown markdown={item.sampleAnswer} className="worksheet-sample-body" />
         </div>
       )}
@@ -1068,7 +1105,8 @@ function WorksheetItemView({
   onOpenChange: (val: string) => void;
   onReveal: () => void;
 }) {
-  const kindLabel = item.kind === "short_answer" ? "简答" : item.kind === "fill_blank" ? "填空" : "解题";
+  const copy = useBlockCopy();
+  const kindLabel = item.kind === "short_answer" ? copy.shortAnswer : item.kind === "fill_blank" ? copy.fillBlank : copy.problem;
   const hasAnswer = item.kind === "fill_blank"
     ? item.blanks.length > 0
     : !!item.sampleAnswer;
@@ -1097,12 +1135,12 @@ function WorksheetItemView({
       )}
 
       {item.hint && !revealed && (
-        <p className="worksheet-hint">提示：{item.hint}</p>
+        <p className="worksheet-hint">{fill(copy.hint, { hint: item.hint })}</p>
       )}
 
       {hasAnswer && !revealed && (
         <button className="worksheet-reveal-btn" onClick={onReveal}>
-          查看参考答案
+          {copy.revealAnswer}
         </button>
       )}
     </div>

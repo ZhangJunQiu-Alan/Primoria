@@ -611,6 +611,9 @@ async function main() {
         ok(!late.ok && late.reason === "stale", `a learner save arriving after the rewrite is refused (${JSON.stringify(late)})`);
         const rewritten = await stored();
         ok(rewritten.block.language === "javascript" && rewritten.block.code === "console.log(2)", "the rewrite stays");
+        ok(!late.ok && late.reason === "stale" && late.lesson.version === rewritten.version
+          && late.lesson.blocks?.some((entry) => entry.id === "code" && (entry as { code?: string }).code === "console.log(2)"),
+          "a refusal carries the lesson as it is now");
         const js = (code: string) => ({ code, language: "javascript" });
         ok((await save("console.log(2)", js("anything"))).ok, "code already stored as given is a success whatever its base source");
         const heldInAnotherLanguage = await save("console.log(2)", py("print(2)"));

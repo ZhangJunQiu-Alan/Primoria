@@ -156,6 +156,43 @@ describe("curriculum routing policy", () => {
     expect(result).toMatchObject({ branch: "positioned", graphId });
   });
 
+  it("reads the subject from the learner's goal, not from an intake answer", async () => {
+    const learnerGoal = "Create a course on linear algebra, starting with vectors and matrix multiplication.";
+    const query = `${learnerGoal}. purpose: Math or science coursework`;
+    expect(resolveCurriculumRoute({ query, subjectQuery: learnerGoal })).toEqual({ kind: "none" });
+    const graphId = "linear_algebra";
+    const root = [...getTopicGraph(graphId).topics].sort((a, b) => a.defaultOrder - b.defaultOrder)[0]!;
+    const searchKnowledgeGraphNodes = vi.fn(async () => ({
+      encodedQuery: encodeKnowledgeGraphQuery(query),
+      graphId,
+      modelVersion: "test-model",
+      topK: 15,
+      results: [{
+        graphId, kind: "topic" as const, nodeId: root.topicId, name: root.name, description: null,
+        topicId: null, topicName: null, embedText: root.name, modelVersion: "test-model", distance: 0.1, similarity: 0.9,
+      }],
+    }));
+    const runStage2Positioning = vi.fn(async () => ({
+      outcome: "positioned" as const, graphId, mode: "subject_start" as const, startTopicId: root.topicId,
+    }));
+    const { result } = await positionLearningGoal(
+      { query, learnerGoal, language: "en" },
+      { searchKnowledgeGraphNodes, runStage2Positioning },
+    );
+    expect(result).toMatchObject({ branch: "positioned", graphId });
+    // Without the learner's own words the answer's "science" still names a second subject.
+    const unscoped = await positionLearningGoal({ query, language: "en" }, { searchKnowledgeGraphNodes, runStage2Positioning });
+    expect(unscoped.result.branch).toBe("clarify_subject");
+  });
+
+  it("still takes the curriculum from an intake answer", () => {
+    const learnerGoal = "I want to learn mathematics";
+    expect(resolveCurriculumRoute({ query: `${learnerGoal}. purpose: Singapore H2 exam`, subjectQuery: learnerGoal })).toMatchObject({
+      kind: "restricted",
+      graphIds: ["singapore_h2_mathematics"],
+    });
+  });
+
   it("does not let lexical subject matches escape an explicit curriculum graph", async () => {
     const query = "I want to learn Cambridge International A-Level Biology from the beginning";
     const graphId = "a_level_biology";

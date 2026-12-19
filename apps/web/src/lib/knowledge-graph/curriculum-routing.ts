@@ -172,6 +172,8 @@ export type CurriculumRoute =
 
 export function resolveCurriculumRoute(input: {
   query: string;
+  /** Where the learner names the subject; the curriculum may also come from `query`. */
+  subjectQuery?: string;
   learnerContext?: LearnerCurriculumContext | null;
   selectedGraphId?: string;
 }): CurriculumRoute {
@@ -182,7 +184,7 @@ export function resolveCurriculumRoute(input: {
       : { kind: "none" };
   }
 
-  const subjects = findSubjects(input.query);
+  const subjects = findSubjects(input.subjectQuery ?? input.query);
   const queryContext = detectCurriculumContext(input.query);
   const context = queryContext ?? input.learnerContext ?? null;
   let graphs = CURRICULUM_GRAPHS.filter((graph) => subjects.length === 0 || subjects.includes(graph.subject));

@@ -10,10 +10,21 @@ import type { Course, Lesson } from "./types";
 // is not (it can only be as old). Likewise every addition or removal of a
 // lesson raises the course's version (read with its lessons at one moment),
 // so of two snapshots the one with the higher course version has the newer
-// lesson list.
+// lesson list. A lesson id can come back after its lesson was removed (folder
+// sync derives it from the lesson's concepts) with its version starting over:
+// copies of different creations (createdAt) are not compared by version, the
+// later creation is the lesson that exists now.
 
 const versionOf = (lesson: Lesson) => lesson.version ?? 1;
 const courseVersionOf = (course: Course) => course.version ?? 1;
+
+/** Whether `theirs` is a newer copy of the lesson than `mine`. */
+function isNewer(theirs: Lesson, mine: Lesson): boolean {
+  if (typeof theirs.createdAt === "number" && typeof mine.createdAt === "number" && theirs.createdAt !== mine.createdAt) {
+    return theirs.createdAt > mine.createdAt;
+  }
+  return versionOf(theirs) > versionOf(mine);
+}
 
 /** Each lesson of `lessons` replaced by the other copy's when that is newer. */
 function newerLessons(lessons: Lesson[], other: Lesson[]): { lessons: Lesson[]; replaced: boolean } {
@@ -21,7 +32,7 @@ function newerLessons(lessons: Lesson[], other: Lesson[]): { lessons: Lesson[]; 
   let replaced = false;
   const merged = lessons.map((lesson) => {
     const theirs = others.get(lesson.id);
-    if (theirs && versionOf(theirs) > versionOf(lesson)) {
+    if (theirs && isNewer(theirs, lesson)) {
       replaced = true;
       return theirs;
     }
@@ -49,6 +60,6 @@ export function mergeCourseSnapshot(held: Course, incoming: Course): Course {
  * reader still holds the lesson); the same course object otherwise. */
 export function applySavedLesson(held: Course, saved: Lesson): Course {
   const mine = held.lessons.find((lesson) => lesson.id === saved.id);
-  if (!mine || versionOf(mine) >= versionOf(saved)) return held;
+  if (!mine || !isNewer(saved, mine)) return held;
   return { ...held, lessons: held.lessons.map((lesson) => (lesson.id === saved.id ? saved : lesson)) };
 }

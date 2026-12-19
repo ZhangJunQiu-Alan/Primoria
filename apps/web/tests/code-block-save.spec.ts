@@ -20,7 +20,11 @@ vi.mock("next/dynamic", () => ({
   },
 }));
 
-const { CodeBlockView } = await import("@/components/course/code-block-view");
+const { ContentLanguageContext } = await import("@/components/course/block-copy");
+const { CodeBlockView: CodeBlockInCourse } = await import("@/components/course/code-block-view");
+// These courses are written in Chinese: the block's labels follow.
+const CodeBlockView = (props: Parameters<typeof CodeBlockInCourse>[0]) =>
+  createElement(ContentLanguageContext.Provider, { value: "zh" }, createElement(CodeBlockInCourse, props));
 const { CodeDraftRecovery } = await import("@/components/course/code-draft-recovery");
 const { codeDraftKey, discardCodeDraft, getCodeDraft } = await import("@/components/course/code-drafts");
 const { applySavedLesson, mergeCourseSnapshot } = await import("@/lib/courses/reader-merge");
@@ -43,7 +47,9 @@ function serve(body: { code: string; base: { code: string; language: string } })
   };
   if (server.block.code === body.code && server.block.language === body.base.language) return answer();
   if (server.block.code !== body.base.code || server.block.language !== body.base.language) {
-    return new Response(JSON.stringify({ error: "changed", code: "stale" }), { status: 409 });
+    // A refusal carries the lesson as it is now.
+    const lesson = { id: "l1", version: server.version, status: "generated", blocks: [server.block] };
+    return new Response(JSON.stringify({ error: "changed", code: "stale", lesson }), { status: 409 });
   }
   server.block = { ...server.block, code: body.code, originalCode: server.block.originalCode ?? server.block.code };
   server.version += 1;
@@ -55,7 +61,7 @@ const sent = () => fetchMock.mock.calls.map(([, init]) => bodyOf(init as Request
 // The reader's copy of the course, kept as course-detail-client keeps it.
 let reader: Course;
 const snapshot = () =>
-  ({ id: courseId, version: 1, lessons: [{ id: "l1", version: server.version, status: "generated", blocks: [server.block] }] }) as unknown as Course;
+  ({ id: courseId, version: 1, language: "zh", lessons: [{ id: "l1", version: server.version, status: "generated", blocks: [server.block] }] }) as unknown as Course;
 const readerBlock = () => reader.lessons[0].blocks?.[0] as unknown as Block;
 const readerLesson = () => reader.lessons[0];
 function draw() {
@@ -157,12 +163,15 @@ describe("saving a code block", () => {
   it("keeps the learner's code when the assistant rewrote the block first", async () => {
     await type("print('mine')");
     server.block = { ...opened, language: "javascript", code: "console.log(1)" };
+    server.version += 1;
     await save();
     expect(sent()[0].base).toEqual({ code: "print(1)", language: "python" });
     expect(server.block.code).toBe("console.log(1)");
     expect(error()).toContain("在别处被改过");
     expect(editor.value).toBe("print('mine')");
-    expect(onSaved).not.toHaveBeenCalled();
+    // The reader takes the lesson as it is now; the editor keeps the draft.
+    expect(onSaved.mock.calls.map(([lesson]) => lesson.blocks[0].code)).toEqual(["console.log(1)"]);
+    expect(readerBlock().code).toBe("console.log(1)");
     expect(leavePage()).toBe(true);
   });
 
@@ -355,11 +364,89 @@ describe("saving a code block", () => {
     expect(leavePage()).toBe(false);
   });
 
+  it("keeps a draft put back to its base when the retry of a lost save is refused", async () => {
+    loseNextAnswer();
+    await type("print(2)");
+    await save();
+    // The learner deliberately goes back to the code they opened with.
+    await type("print(1)");
+    await rewrite({ ...server.block, code: "print(3)" });
+    expect(editor.value).toBe("print(1)");
+    await save();
+    expect(sent()[1]).toEqual({ type: "code", code: "print(2)", base: { code: "print(1)", language: "python" } });
+    // Refused: whether the lost save landed is not known, so the draft stays.
+    expect(editor.value).toBe("print(1)");
+    expect(error()).toContain("在别处被改过");
+    expect(saveButton().textContent).toBe("保存 *");
+    expect(leavePage()).toBe(true);
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    expect(editor.value).toBe("print(3)");
+    expect(saveButton().textContent).toBe("已保存");
+    expect(leavePage()).toBe(false);
+  });
+
+  it("keeps a draft put back to its base when the retry of a lost save is refused for another reason", async () => {
+    loseNextAnswer();
+    await type("print(2)");
+    await save();
+    await type("print(1)");
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 }));
+    await save();
+    expect(editor.value).toBe("print(1)");
+    expect(error()).toContain("Not found");
+    expect(container.querySelector(".course-code-btn.discard")).not.toBeNull();
+    expect(leavePage()).toBe(true);
+  });
+
+  it("shows the server's block after a refusal even when no snapshot reached the reader", async () => {
+    // Another tab saved; this reader was not told.
+    server.block = { ...server.block, code: "print(3)" };
+    server.version += 1;
+    await type("print(2)");
+    await save();
+    expect(error()).toContain("在别处被改过");
+    expect(editor.value).toBe("print(2)");
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    expect(editor.value).toBe("print(3)");
+    await type("print(4)");
+    await save();
+    expect(sent()[1]).toEqual({ type: "code", code: "print(4)", base: { code: "print(3)", language: "python" } });
+    expect(server.block.code).toBe("print(4)");
+  });
+
+  it("offers the drafts of a course that was removed", async () => {
+    await type("print('mine')");
+    await act(async () => { root!.render(createElement(CodeDraftRecovery, { course: reader, removed: true })); });
+    expect(container.querySelector(".code-draft-recovery pre")?.textContent).toBe("print('mine')");
+    const discard = [...container.querySelectorAll<HTMLButtonElement>(".code-draft-recovery button")].find((button) => button.textContent === "丢弃")!;
+    await act(async () => { discard.click(); });
+    expect(container.querySelector(".code-draft-recovery")).toBeNull();
+    expect(leavePage()).toBe(false);
+  });
+
+  it("words its labels and refusals in the course's language", async () => {
+    await act(async () => {
+      root!.render(createElement(CodeBlockInCourse, { block: readerBlock() as never, courseId, lessonVersion: readerLesson().version }));
+    });
+    expect(saveButton().textContent).toBe("Saved");
+    expect(container.querySelector(".course-code-btn.run")?.textContent).toBe("▶ Run");
+    server.block = { ...server.block, code: "print(3)" };
+    server.version += 1;
+    await type("print(2)");
+    expect(saveButton().textContent).toBe("Save *");
+    await save();
+    expect(error()).toContain("changed somewhere else");
+    expect(container.querySelector(".course-code-btn.discard")?.textContent).toBe("Load the latest version");
+    await act(async () => { root!.render(createElement(CodeDraftRecovery, { course: { ...reader, language: "en" }, removed: true })); });
+    expect(container.querySelector(".code-draft-recovery p")?.textContent).toContain("This course was removed");
+  });
+
   it("offers a draft whose block was turned into another type", async () => {
     await type("print('mine')");
     const turned = {
       id: courseId,
       version: 1,
+      language: "zh",
       lessons: [{ id: "l1", version: 2, status: "generated", blocks: [{ id: "code1", type: "text", content: "Now text" }] }],
     } as unknown as Course;
     await act(async () => { root!.render(createElement(CodeDraftRecovery, { course: turned })); });

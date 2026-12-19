@@ -96,7 +96,10 @@ export async function updateBlock(
 
 export type LearnerSaveResult<B extends CourseBlock> =
   | { ok: true; block: B; lesson: Lesson }
-  | { ok: false; reason: "not_found" | "block_changed" | "stale" | "lesson_generating" };
+  | { ok: false; reason: "not_found" }
+  // With the lesson as it is now: the editor shows it once the learner takes
+  // the latest version.
+  | { ok: false; reason: "block_changed" | "stale" | "lesson_generating"; lesson: Lesson };
 
 /** A learner's change to one block (code they saved, a mind map they edited),
  * made from the block as their editor last knew it: written only while the
@@ -118,11 +121,11 @@ async function saveLearnerBlock<B extends CourseBlock>(
     if (!lesson?.blocks || !current) return null;
     // A lesson being written again gets new blocks when it is published.
     if (lesson.status !== "generated") {
-      result = { ok: false, reason: "lesson_generating" };
+      result = { ok: false, reason: "lesson_generating", lesson };
       return null;
     }
     if (current.type !== save.type) {
-      result = { ok: false, reason: "block_changed" };
+      result = { ok: false, reason: "block_changed", lesson };
       return null;
     }
     if (save.holds(current as B)) {
@@ -130,7 +133,7 @@ async function saveLearnerBlock<B extends CourseBlock>(
       return null;
     }
     if (!save.startedFrom(current as B)) {
-      result = { ok: false, reason: "stale" };
+      result = { ok: false, reason: "stale", lesson };
       return null;
     }
     const next = save.apply(current as B);

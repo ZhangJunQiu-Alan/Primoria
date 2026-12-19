@@ -63,13 +63,18 @@ async function newPage() {
   context.setDefaultTimeout(20000);
   context.setDefaultNavigationTimeout(45000);
   const owners = new WeakMap();
-  context.on("request", r => owners.set(r, row));
+  // A page opened by a journey (the signed-out share, the reset page) reports
+  // to that journey even after it ends; the learner's page, opened before the
+  // first, reports to whichever journey is running.
+  const opener = row ?? null;
+  const ownerNow = () => opener ?? row;
+  context.on("request", r => owners.set(r, ownerNow()));
   context.on("page", p => {
     p.on("pageerror", e => {
-      if (!isBrowserNoise("chromium", e)) row.errors.push("Page " + safeUrl(p.url()) + " " + clean(e.message));
+      if (!isBrowserNoise("chromium", e)) ownerNow().errors.push("Page " + safeUrl(p.url()) + " " + clean(e.message));
     });
     p.on("console", m => {
-      if (m.type() === "error") row.errors.push("Console " + safeUrl(p.url()) + " " + clean(m.text()));
+      if (m.type() === "error") ownerNow().errors.push("Console " + safeUrl(p.url()) + " " + clean(m.text()));
     });
   });
   context.on("requestfailed", r => {
@@ -461,8 +466,12 @@ async function share() {
   await loc("a.share-import").waitFor();
   check((await loc(".share-hero h1").innerText()).trim() === title.trim(), "Shared title mismatch");
   await loc(".share-lesson-body .course-block").first().waitFor();
+  // Hydration errors come after the server-rendered preview is visible.
+  await page.waitForLoadState("networkidle").catch(() => {});
+  await page.waitForTimeout(2000);
   note("Signed-out preview · " + title + " · " + await loc(".share-lesson-body .course-block").count() + " blocks");
   if (row.errors.some(e => e.startsWith("Page "))) await failure(new Error("Preview rendered with a page error"));
+  await page.context().close();
 }
 async function persist(kind, index) {
   const id = await loc(".course-block-wrapper").getAttribute("data-block-id");
@@ -556,6 +565,8 @@ try {
 } finally {
   await Promise.allSettled([...pending]);
   await browser.close();
+  // A page error reported after its journey's own check still fails it.
+  for (const r of rows) if (r.result !== "FAIL" && r.errors.some(e => e.startsWith("Page "))) r.result = "FAIL";
   await writeFile(output, report());
   if (rows.some(r => r.result === "FAIL")) process.exitCode = 1;
 }

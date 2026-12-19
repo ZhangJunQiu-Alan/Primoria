@@ -20,14 +20,19 @@ export type CodeDraft = {
    * newer (the server takes code it already holds as saved). */
   readonly uncertain: CodeSave | null;
   readonly saving: boolean;
-  readonly error: string | null;
-  /** The last save was refused: the block changed since the draft's base. */
+  readonly error: CodeDraftError | null;
+  /** A save was refused (the block changed since the draft's base) or a lost
+   * save could not be settled: the draft is kept, whatever its code, until the
+   * learner takes the latest version or a later save lands. */
   readonly conflict: boolean;
 };
 
-export const CODE_CONFLICT_MESSAGE =
-  "这段代码在别处被改过（例如 AI 助手改写了它），这次保存没有生效。你的修改还在：可以先复制，再点“载入最新版本”看新的内容。";
-export const CODE_UNKNOWN_MESSAGE = "没有收到保存结果（网络中断），再点一次保存会重试。";
+/** Why the last save did not go through; the editor words it in the course's
+ * language. A refusal the server explains carries its message. */
+export type CodeDraftError =
+  | { kind: "conflict" }
+  | { kind: "unknown" }
+  | { kind: "failed"; status: number; message: string | null };
 
 const drafts = new Map<string, CodeDraft>();
 const listeners = new Set<() => void>();
@@ -40,13 +45,18 @@ export function unsaved(draft: CodeDraft): boolean {
   return draft.code !== draft.base.code || draft.uncertain !== null;
 }
 
+/** Work the learner has not settled: unsaved, on its way, or refused. Such a
+ * draft is kept, shown (or offered for recovery) and guarded on leaving. */
+export function unresolved(draft: CodeDraft): boolean {
+  return unsaved(draft) || draft.saving || draft.conflict;
+}
+
 /** Whether the editor shows the draft rather than the block as the reader
- * holds it: while the draft has unsaved work or a save on its way, and until
- * the reader's lesson is as new as the draft's last save. A reader's block
- * newer than that (a rewrite while the save was on its way) is shown once
- * nothing is unsaved. */
+ * holds it: while the draft is unresolved, and until the reader's lesson is
+ * as new as the draft's last save. A reader's block newer than that (a
+ * rewrite while the save was on its way) is shown once nothing is unsaved. */
 export function showsDraft(draft: CodeDraft | undefined, lessonVersion: number | undefined): draft is CodeDraft {
-  return !!draft && (unsaved(draft) || draft.saving || (lessonVersion ?? 0) < draft.known);
+  return !!draft && (unresolved(draft) || (lessonVersion ?? 0) < draft.known);
 }
 
 export function getCodeDraft(key: string): CodeDraft | undefined {
@@ -120,7 +130,8 @@ export async function saveCodeDraft(
 ): Promise<void> {
   const start = drafts.get(key);
   if (!start || start.saving || !unsaved(start)) return;
-  patch(key, { saving: true, error: null, conflict: false });
+  // A refusal stays until a save lands (it may be refused again).
+  patch(key, { saving: true, error: null });
 
   // Saved: what the server now holds. Refused: nothing was written (the error
   // says why). Unknown: it may have landed.
@@ -133,27 +144,29 @@ export async function saveCodeDraft(
         body: JSON.stringify({ type: "code", code: save.code, base: save.base }),
       });
     } catch {
-      patch(key, { error: CODE_UNKNOWN_MESSAGE });
+      patch(key, { error: { kind: "unknown" } });
       return "unknown";
     }
     const data = (await res.json().catch(() => null)) as
       | { error?: string; block?: Partial<CodeBlock>; lesson?: Partial<Lesson> }
       | null;
+    const lesson = data?.lesson;
+    const lessonOk = !!lesson && typeof lesson.id === "string" && typeof lesson.version === "number" && Array.isArray(lesson.blocks);
     if (res.ok) {
       const saved = data?.block;
-      const lesson = data?.lesson;
-      if (
-        !saved || saved.id !== target.blockId || saved.type !== "code" || typeof saved.code !== "string" || typeof saved.language !== "string"
-        || !lesson || typeof lesson.id !== "string" || typeof lesson.version !== "number" || !Array.isArray(lesson.blocks)
-      ) {
-        patch(key, { error: CODE_UNKNOWN_MESSAGE });
+      if (!saved || saved.id !== target.blockId || saved.type !== "code" || typeof saved.code !== "string" || typeof saved.language !== "string" || !lessonOk) {
+        patch(key, { error: { kind: "unknown" } });
         return "unknown";
       }
       target.onSaved?.(lesson as Lesson);
-      return { base: { code: saved.code, language: saved.language }, known: lesson.version };
+      patch(key, { conflict: false });
+      return { base: { code: saved.code, language: saved.language }, known: (lesson as Lesson).version };
     }
-    if (res.status === 409) patch(key, { error: CODE_CONFLICT_MESSAGE, conflict: true });
-    else patch(key, { error: data?.error ?? `保存失败（${res.status}）` });
+    // A refusal carries the lesson as it is now, so "载入最新版本" shows what
+    // the server holds rather than the reader's older copy.
+    if (lessonOk) target.onSaved?.(lesson as Lesson);
+    if (res.status === 409) patch(key, { error: { kind: "conflict" }, conflict: true });
+    else patch(key, { error: { kind: "failed", status: res.status, message: typeof data?.error === "string" && data.error ? data.error : null } });
     return res.status >= 500 ? "unknown" : "refused";
   };
 
@@ -163,12 +176,17 @@ export async function saveCodeDraft(
     if (uncertain) {
       const settled = await send(uncertain);
       if (settled === "unknown") return;
+      if (settled === "refused") {
+        // Whether the lost save landed is not known: the draft, even one put
+        // back to its base, stays until the learner takes the latest version.
+        patch(key, (draft) => ({ uncertain: null, conflict: true, error: draft.error ?? { kind: "conflict" } }));
+        return;
+      }
       patch(key, { uncertain: null });
-      if (settled === "refused") return;
       // A save keeps the block's language: one that settles in another
       // language is no base for the draft.
       if (settled.base.language !== uncertain.base.language) {
-        patch(key, { error: CODE_CONFLICT_MESSAGE, conflict: true });
+        patch(key, { error: { kind: "conflict" }, conflict: true });
         return;
       }
       from = settled;
@@ -204,7 +222,7 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
 }
 function guardLeave() {
   if (typeof window === "undefined") return;
-  const needed = [...drafts.values()].some((draft) => unsaved(draft) || draft.saving);
+  const needed = [...drafts.values()].some(unresolved);
   if (needed === guarding) return;
   guarding = needed;
   if (needed) window.addEventListener("beforeunload", onBeforeUnload);

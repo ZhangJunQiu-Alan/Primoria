@@ -24,6 +24,7 @@ const RequestSchema = z.object({
   modelVersion: z.string().min(1).optional(),
   floor: z.number().min(0).max(1).optional(),
   language: z.string().min(1).optional(),
+  learnerGoal: z.string().min(1).max(4000).optional(),
 });
 
 async function handlePost(request: Request) {

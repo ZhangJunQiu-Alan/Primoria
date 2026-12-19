@@ -31,20 +31,24 @@ function main() {
 
   // Editor + the three actions exist.
   assert(view.includes("@uiw/react-codemirror"), "view uses CodeMirror editor");
-  assert(view.includes("▶ 运行") || view.includes("运行"), "view has Run button");
-  assert(view.includes("恢复初始代码"), "view has restore-original button");
+  const copy = read("src/components/course/block-copy.ts");
+  assert(view.includes("copy.run") && copy.includes('run: "▶ Run"') && copy.includes('run: "▶ 运行"'), "view has Run button in the course's language");
+  assert(view.includes("copy.restore") && copy.includes("恢复初始代码"), "view has restore-original button");
   assert(view.includes("handleSave"), "view has save handler");
-  assert(view.includes("正在加载运行环境"), "view surfaces the Pyodide loading status");
+  assert(view.includes("copy.loadingRuntime") && copy.includes("正在加载运行环境"), "view surfaces the Pyodide loading status");
 
   // Edits are a draft kept outside the editor, saved via PATCH from its base.
   assert(drafts.includes("method: \"PATCH\""), "save uses PATCH");
   assert(drafts.includes("draft.code !== draft.base.code || draft.uncertain !== null"), "a draft with edits or an unsettled save is unsaved");
   // A rewrite is shown only when nothing would be lost (no unsaved work, no
   // save on its way) and the reader's lesson is as new as the last save.
-  assert(drafts.includes("unsaved(draft) || draft.saving || (lessonVersion ?? 0) < draft.known"), "the editor shows the draft until it is safe to show the block");
+  assert(drafts.includes("unsaved(draft) || draft.saving || draft.conflict"), "a refused draft stays unresolved, whatever its code");
+  assert(drafts.includes("unresolved(draft) || (lessonVersion ?? 0) < draft.known"), "the editor shows the draft until it is safe to show the block");
   assert(drafts.includes("beforeunload"), "unsaved drafts ask before the page is left");
   assert(view.includes("runnableLanguage(draft ? draft.base.language : block.language)"), "a draft keeps its editor through a rewrite into another language");
   assert(detail.includes("<CodeDraftRecovery course={course} />"), "the reader offers drafts whose block is gone");
+  assert(detail.includes("<CodeDraftRecovery course={course} removed />"), "a removed course still offers its drafts");
+  assert(view.includes("useLayoutEffect") && view.includes("onCreateEditor"), "the editor takes in a new value in the commit that shows it");
 
   // Saved code is lifted into the parent course state (Copilot context + remount).
   assert(drafts.includes("target.onSaved?.(lesson as Lesson)"), "the stored lesson goes to the reader on save");
@@ -79,7 +83,7 @@ function main() {
   assert(route.includes("requireAuthUser"), "route resolves auth and owner in one session lookup");
   assert(route.includes("const ownerId = user?.id ?? null"), "route passes the resolved owner into the store helper");
   assert(route.includes("if (denied) return denied"), "route returns 401 on expired session, not 404");
-  assert(route.includes("block_changed:") && route.includes("code: result.reason }, { status: 409 }"), "route maps a block of another type to 409");
+  assert(route.includes("block_changed:") && route.includes("code: result.reason, lesson: result.lesson }, { status: 409 }"), "route maps a block of another type to 409");
   // Single-read save: backfill lives in the store helper, route calls it once.
   assert(route.includes("saveCodeBlockSource"), "route uses the single-read save helper");
   assert(!route.includes("getCourse"), "route no longer double-reads the course");

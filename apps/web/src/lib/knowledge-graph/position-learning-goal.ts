@@ -65,6 +65,10 @@ export type PositionLearningGoalInput = {
   // Server-derived, bounded context from confirmed profile fields or explicit
   // learner facts. UI language, timezone, and IP location cannot confirm it.
   curriculumContext?: LearnerCurriculumContext | null;
+  // The learner's goal in their own words, when `query` also carries their
+  // intake answers. Subjects are named only here: an answer such as "Math or
+  // science coursework" says what the course is for, not what to learn.
+  learnerGoal?: string;
 };
 
 export type PositionLearningGoalResult = {
@@ -203,8 +207,9 @@ export async function positionLearningGoal(
       ? "en"
       : detectKgLanguage(input.query);
   const allLibrarySubjects = listLibrarySubjects();
-  const explicitlyNamedGraphIds = findExplicitSubjectGraphIds(input.query);
-  const explicitlyPrimaryGraphId = findPrimarySubjectGraphId(input.query);
+  const subjectQuery = input.learnerGoal?.trim() || input.query;
+  const explicitlyNamedGraphIds = findExplicitSubjectGraphIds(subjectQuery);
+  const explicitlyPrimaryGraphId = findPrimarySubjectGraphId(subjectQuery);
   const deterministicGoal = classifyDeterministicGoal(input.query);
   if (deterministicGoal?.kind === "out_of_library") {
     return {
@@ -220,6 +225,7 @@ export async function positionLearningGoal(
   }
   const curriculumRoute = resolveCurriculumRoute({
     query: input.query,
+    subjectQuery,
     learnerContext: input.curriculumContext,
     selectedGraphId:
       input.graphId ?? explicitlyPrimaryGraphId ?? (explicitlyNamedGraphIds.length === 1 ? explicitlyNamedGraphIds[0] : undefined),
