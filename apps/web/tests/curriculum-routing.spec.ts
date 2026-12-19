@@ -10,6 +10,8 @@ import { positionLearningGoal } from "../src/lib/knowledge-graph/position-learni
 import { fallbackIntakeQuestions, intakeGoal, intakeTargetAnswer } from "../src/lib/courses/course-intake";
 import { encodeKnowledgeGraphQuery } from "../src/lib/knowledge-graph/query-encoding";
 import { getTopicGraph } from "../src/lib/knowledge-graph/topic-graph";
+import { buildConceptFrontierOutline } from "../src/lib/knowledge-graph/concept-frontier";
+import { planFromPositioning } from "../src/lib/knowledge-graph/position-learning-goal";
 
 describe("curriculum routing policy", () => {
   it("does not treat a Chinese-language goal as Mainland China curriculum context", () => {
@@ -283,6 +285,41 @@ describe("curriculum routing policy", () => {
     const long = answered(`At work I maintain reports ${"and scripts ".repeat(24)}for my team.`);
     expect(long.query).not.toContain("Working with text");
     expect((await positionLearningGoal(long, deps)).result).toMatchObject({ startTopicId: "pyf_topic_working_with_text" });
+  });
+
+  it("builds the topic the intake target names in the subject picked from a clarification", async () => {
+    const reject = async () => { throw new Error("must not be called"); };
+    const deps = { searchKnowledgeGraphNodes: reject, runStage2Positioning: reject, selectGoalScope: reject } as never;
+    const questions = fallbackIntakeQuestions("en");
+    const goal = "I want to learn mathematics.";
+    const answers = { background: { option: 0, detail: "" }, purpose: { option: 0, detail: "" }, target: { option: 1, detail: "Hypothesis testing" } };
+    const { result } = await positionLearningGoal(
+      { query: intakeGoal(goal, questions, answers), learnerGoal: goal, intakeTarget: intakeTargetAnswer(questions, answers)!, language: "en" },
+      deps,
+    );
+    const plan = planFromPositioning(result);
+    expect(plan.branch).toBe("clarify_subject");
+    const candidates = plan.branch === "clarify_subject" ? plan.candidates : [];
+    const h2 = candidates.find((candidate) => candidate.graphId === "singapore_h2_mathematics");
+    const graph = getTopicGraph("singapore_h2_mathematics");
+    const topic = graph.topics.find((candidate) => candidate.topicId === "sg_h2_math_topic_hypothesis_testing")!;
+    expect(h2).toMatchObject({ startTopicId: topic.topicId, targetConceptId: null, targetConceptIds: topic.conceptIds.map((concept) => concept.conceptId) });
+    // A subject that names no such topic still starts at its root, whole.
+    const other = candidates.find((candidate) => candidate.graphId !== "singapore_h2_mathematics" && !candidate.targetConceptIds)!;
+    expect(other.startTopicId).toBe(getTopicGraph(other.graphId).topics[0]!.topicId);
+    // The chip's course covers the named topic, not the subject.
+    const outline = (chip: { startTopicId: string; targetConceptId?: string | null; targetConceptIds?: string[] }) =>
+      buildConceptFrontierOutline({ graph, startTopicId: chip.startTopicId, targetConceptId: chip.targetConceptId ?? null, targetConceptIds: chip.targetConceptIds, masteredConceptIds: new Set() });
+    const named = outline(h2!);
+    const whole = outline({ startTopicId: graph.topics[0]!.topicId });
+    expect(named.length).toBeLessThan(whole.length);
+    expect(named.flatMap((bundle) => bundle.conceptIds)).toEqual(expect.arrayContaining(topic.conceptIds.map((concept) => concept.conceptId)));
+  });
+
+  it("sends a clarification chip's named targets to the course build", () => {
+    const tutor = readFileSync(new URL("../src/hooks/use-primoria-copilot.tsx", import.meta.url), "utf8");
+    expect(tutor).toContain("targetConceptId: typeof c.targetConceptId === \"string\" ? c.targetConceptId : null,");
+    expect(tutor).toContain("targetConceptId: item.targetConceptId,\n                      targetConceptIds: item.targetConceptIds,");
   });
 
   it("is sent the target answer by the tutor, through the positioning route", () => {

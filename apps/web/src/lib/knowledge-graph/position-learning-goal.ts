@@ -43,7 +43,7 @@ import {
   type LearnerCurriculumContext,
 } from "./curriculum-routing";
 import type { CourseContext, CourseContextTopic } from "./course-context";
-import { classifyDeterministicGoal, findExactNamedGoalAnchor } from "./goal-routing-policy";
+import { classifyDeterministicGoal, findExactNamedGoalAnchor, type ExactNamedGoalAnchor } from "./goal-routing-policy";
 
 export type { CourseContext, CourseContextTopic } from "./course-context";
 
@@ -197,9 +197,50 @@ function seedGoalScopedResult(
   };
 }
 
+// A named anchor's start topic and the concepts to reach: the concept itself,
+// or the whole topic.
+function namedAnchorTargets(anchor: ExactNamedGoalAnchor) {
+  const topic = getTopicGraph(anchor.graphId).topics.find((candidate) => candidate.topicId === anchor.topicId)!;
+  const targetConceptId = anchor.kind === "concept" ? anchor.conceptId : null;
+  const targetConceptIds = anchor.kind === "concept" ? [anchor.conceptId] : topic.conceptIds.map((concept) => concept.conceptId);
+  return { topicId: anchor.topicId, targetConceptId, targetConceptIds };
+}
+
+// A topic named in the learner's goal, else in the intake answer about what to
+// achieve first. Purpose and background answers name what the learner already
+// knows or why, never where to start.
+function findNamedAnchor(subjectQuery: string, target: string | undefined, graphIds: readonly string[]) {
+  return findExactNamedGoalAnchor(subjectQuery, graphIds) ?? (target ? findExactNamedGoalAnchor(target, graphIds) : null);
+}
+
+// Each subject offered for clarification starts where the goal or the intake
+// target names a topic in it (its root otherwise), so the chip picked builds
+// that topic rather than the whole subject.
+function anchorClarifyCandidates(result: PositioningResult, subjectQuery: string, target: string | undefined): PositioningResult {
+  if (result.branch !== "clarify_subject" || !result.candidates?.length) return result;
+  return {
+    ...result,
+    candidates: result.candidates.map((candidate) => {
+      const anchor = findNamedAnchor(subjectQuery, target, [candidate.graphId]);
+      if (!anchor) return candidate;
+      const { topicId, targetConceptId, targetConceptIds } = namedAnchorTargets(anchor);
+      return { ...candidate, startTopicId: topicId, targetConceptId, targetConceptIds };
+    }),
+  };
+}
+
 export async function positionLearningGoal(
   input: PositionLearningGoalInput,
   deps: PositionLearningGoalDeps = {},
+): Promise<PositionLearningGoalResult> {
+  const positioned = await positionUnanchored(input, deps);
+  const subjectQuery = input.learnerGoal?.trim() || input.query;
+  return { ...positioned, result: anchorClarifyCandidates(positioned.result, subjectQuery, input.intakeTarget?.trim()) };
+}
+
+async function positionUnanchored(
+  input: PositionLearningGoalInput,
+  deps: PositionLearningGoalDeps,
 ): Promise<PositionLearningGoalResult> {
   const overrides: Partial<PositioningParams> = {};
   if (input.floor !== undefined) overrides.floor = input.floor;
@@ -347,18 +388,9 @@ export async function positionLearningGoal(
 
   const namedAnchorGraphIds = enforcedGraphIds ?? (explicitlyPrimaryGraphId ? [explicitlyPrimaryGraphId] : explicitlyNamedGraphIds);
   if (namedAnchorGraphIds.length === 1) {
-    // A topic named in the learner's goal; else in the answer about what to
-    // achieve first. Purpose and background answers name what the learner
-    // already knows or why, never where to start.
-    const target = input.intakeTarget?.trim();
-    const anchor = findExactNamedGoalAnchor(subjectQuery, namedAnchorGraphIds)
-      ?? (target ? findExactNamedGoalAnchor(target, namedAnchorGraphIds) : null);
+    const anchor = findNamedAnchor(subjectQuery, input.intakeTarget?.trim(), namedAnchorGraphIds);
     if (anchor) {
-      const topic = getTopicGraph(anchor.graphId).topics.find((candidate) => candidate.topicId === anchor.topicId)!;
-      const targetConceptId = anchor.kind === "concept" ? anchor.conceptId : null;
-      const targetConceptIds = anchor.kind === "concept"
-        ? [anchor.conceptId]
-        : topic.conceptIds.map((concept) => concept.conceptId);
+      const { targetConceptId, targetConceptIds } = namedAnchorTargets(anchor);
       const diagnostics = buildDiagnostics(1, [{
         graphId: anchor.graphId,
         subject: getKnowledgeGraphSubjectLabel(anchor.graphId, language),

@@ -42,6 +42,19 @@ export type CodeDraftError =
 
 const drafts = new Map<string, CodeDraft>();
 const listeners = new Set<() => void>();
+// Drafts whose block the reader shows, in that creation of its lesson (a
+// mounted CodeBlockView): one the reader saw removed or created again is not.
+const shown = new Map<string, number>();
+
+/** The reader shows this draft's block; call the result when it stops. */
+export function showCodeDraftBlock(key: string): () => void {
+  shown.set(key, (shown.get(key) ?? 0) + 1);
+  return () => {
+    const left = (shown.get(key) ?? 1) - 1;
+    if (left > 0) shown.set(key, left);
+    else shown.delete(key);
+  };
+}
 let revision = 0;
 
 /** A draft belongs to a block of one creation of its lesson: a lesson removed
@@ -129,7 +142,9 @@ export function discardCodeDraft(key: string) {
  * the course is read first and every lesson goes to the reader; the draft is
  * dropped only once the reader has the block as the server holds it. A block
  * no longer code there, or in another creation of its lesson, leaves the draft
- * for recovery; a failed read keeps it. */
+ * for recovery, and so does a read overtaken by one the reader took in that
+ * removed or recreated the lesson (the reader no longer shows the block); a
+ * failed read keeps it. */
 export async function loadLatestCode(
   key: string,
   target: { courseId: string; blockId: string; onSaved?: (lesson: Lesson) => void },
@@ -159,11 +174,12 @@ export async function loadLatestCode(
     return;
   }
   for (const lesson of lessons) target.onSaved?.(lesson);
-  // Dropped only for the same block of the same creation of its lesson.
+  // Dropped only for the same block of the same creation of its lesson, while
+  // the reader still shows it.
   const [, , created] = JSON.parse(key) as [string, string, number | null];
   const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === target.blockId));
   const held = holder?.blocks?.find((block) => block.id === target.blockId);
-  const current = held?.type === "code" && (created === null || holder?.createdAt === created);
+  const current = held?.type === "code" && (created === null || holder?.createdAt === created) && shown.has(key);
   // Edited while the course was read (the editor is read-only then, but a
   // change may still come through): those edits are kept. The next "load the
   // latest" drops them at once only if the reader now has the block as the

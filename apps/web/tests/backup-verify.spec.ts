@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 // scripts/backup-verify.sh and pg-restore-drill.sh with gh, age, docker and
@@ -11,6 +11,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const repo = resolve(__dirname, "../../..");
 const MARKER = "PRIVATE_MARKER";
+// The checkout under another capitalization, on a volume that ignores case
+// (macOS); null where the volume tells them apart.
+const swapped = repo.replace(/[^/]+$/, (name) => [...name].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join(""));
+const caseAlias = swapped !== repo && existsSync(swapped) ? swapped : null;
+const aliased = (path: string) => join(caseAlias!, relative(repo, path));
 const roots: string[] = [];
 
 afterEach(() => {
@@ -29,6 +34,7 @@ function stub(bin: string, name: string, body: string) {
 }
 
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+const bytesOf = (path: string) => Buffer.from(`bytes of ${path}`);
 
 // A backup run's artifact: an archive the age stub "decrypts" by copying.
 function artifact(root: string, referenced: { path: string; size: number | null }[], copied: string[]) {
@@ -37,7 +43,7 @@ function artifact(root: string, referenced: { path: string; size: number | null 
   writeFileSync(join(content, "db/primoria-test.dump"), "dump bytes");
   writeFileSync(join(content, "db/primoria-test.dump.sha256"), `${sha("dump bytes")}  primoria-test.dump\n`);
   const objects = copied.map((path) => {
-    const body = Buffer.from(`bytes of ${path}`);
+    const body = bytesOf(path);
     mkdirSync(dirname(join(content, "media/objects", path)), { recursive: true });
     writeFileSync(join(content, "media/objects", path), body);
     return { path, size: body.length, sha256: sha(body) };
@@ -74,20 +80,28 @@ esac`);
 
 describe("the backup verifier", () => {
   it("checks the dump, the media and that the media covers what the dump points to", () => {
-    const archive = artifact(scratch(), [{ path: "lesson-images/a.png", size: 1 }], ["lesson-images/a.png", "lesson-images/b.png"]);
+    const archive = artifact(scratch(), [{ path: "lesson-images/a.png", size: bytesOf("lesson-images/a.png").length }, { path: "lesson-images/b.png", size: null }], ["lesson-images/a.png", "lesson-images/b.png"]);
     const result = verify({}, archive);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('{"dump":"checksum ok","media":2}');
     expect(result.stdout).toContain('"mediaReferenced":1');
-    expect(result.stdout).toContain('{"media":"covers the dump","referenced":1}');
+    expect(result.stdout).toContain('{"media":"covers the dump","referenced":2}');
     expect(result.calls).toMatch(/^gh run download 123 -n primoria-backup-123 -D /m);
   });
 
   it("fails when an object the dump points to is not in the backup", () => {
-    const archive = artifact(scratch(), [{ path: "lesson-images/a.png", size: 1 }, { path: `lesson-images/${MARKER}.png`, size: null }], ["lesson-images/a.png"]);
+    const archive = artifact(scratch(), [{ path: "lesson-images/a.png", size: null }, { path: `lesson-images/${MARKER}.png`, size: null }], ["lesson-images/a.png"]);
     const result = verify({}, archive);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("1 of 2 media objects the dump points to are not in the backup");
+    expect(result.stdout).not.toContain("covers the dump");
+  });
+
+  it("fails when an object differs in size from the row that points to it", () => {
+    const archive = artifact(scratch(), [{ path: "lesson-images/a.png", size: bytesOf("lesson-images/a.png").length + 100 }], ["lesson-images/a.png"]);
+    const result = verify({}, archive);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("1 of 1 media objects differ in size from the rows that point to them");
     expect(result.stdout).not.toContain("covers the dump");
   });
 
@@ -100,6 +114,19 @@ describe("the backup verifier", () => {
     expect(readdirSync(inside)).toEqual([]);
   });
 
+  it.skipIf(!caseAlias)("refuses the checkout under another capitalization", () => {
+    const inside = scratch(repo);
+    const viaTmp = verify({ TMPDIR: aliased(inside) });
+    expect(viaTmp.status).toBe(1);
+    expect(JSON.parse(viaTmp.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
+    expect(viaTmp.calls).toBe("");
+    expect(readdirSync(inside)).toEqual([]);
+    const viaKeep = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(aliased(inside), "keep") });
+    expect(viaKeep.status).toBe(1);
+    expect(JSON.parse(viaKeep.stderr.trim())).toEqual({ status: "failed", reason: "keep_dir_inside_repository" });
+    expect(viaKeep.calls).toBe("");
+  });
+
   it("refuses a kept directory inside the checkout before downloading anything", () => {
     const result = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(scratch(repo), "keep") });
     expect(result.status).toBe(1);
@@ -109,23 +136,25 @@ describe("the backup verifier", () => {
 });
 
 describe("the restore drill", () => {
-  it("refuses a temporary directory inside the checkout before copying the dump", () => {
-    const root = scratch();
-    const inside = scratch(repo);
-    const log = join(root, "calls.log");
-    writeFileSync(log, "");
-    mkdirSync(join(root, "bin"));
-    stub(join(root, "bin"), "docker", "exit 0");
-    writeFileSync(join(root, "primoria-test.dump"), "dump bytes");
-    const result = spawnSync("bash", [join(repo, "scripts/pg-restore-drill.sh")], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, TMPDIR: inside, PRIMORIA_BACKUP_ENV_FILE: "/dev/null", PRIMORIA_RESTORE_DUMP: join(root, "primoria-test.dump") },
+  for (const [how, spelled] of [["", (path: string) => path], [" under another capitalization", aliased]] as const) {
+    it.skipIf(how && !caseAlias)(`refuses a temporary directory inside the checkout${how} before copying the dump`, () => {
+      const root = scratch();
+      const inside = scratch(repo);
+      const log = join(root, "calls.log");
+      writeFileSync(log, "");
+      mkdirSync(join(root, "bin"));
+      stub(join(root, "bin"), "docker", "exit 0");
+      writeFileSync(join(root, "primoria-test.dump"), "dump bytes");
+      const result = spawnSync("bash", [join(repo, "scripts/pg-restore-drill.sh")], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, TMPDIR: spelled(inside), PRIMORIA_BACKUP_ENV_FILE: "/dev/null", PRIMORIA_RESTORE_DUMP: join(root, "primoria-test.dump") },
+      });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
+      expect(readFileSync(log, "utf8")).toBe("");
+      expect(readdirSync(inside)).toEqual([]);
     });
-    expect(result.status).toBe(1);
-    expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
-    expect(readFileSync(log, "utf8")).toBe("");
-    expect(readdirSync(inside)).toEqual([]);
-  });
+  }
 });
 
 // The workflow's Encrypt step, as GitHub runs a bash step.

@@ -27,15 +27,24 @@ fi
 
 COS_PREFIX="${COS_PREFIX:-primoria/postgres}"
 AWS_CLI_IMAGE="${PRIMORIA_AWS_CLI_IMAGE:-amazon/aws-cli:2.27.49}"
+# Inside the checkout: the directory is the checkout or below it. -ef compares
+# the directories themselves, so neither a symlink nor another capitalization
+# of the path (a case-insensitive macOS volume) gets past it.
+inside_repository() {
+  local dir="$1"
+  while :; do
+    if [[ "$dir" -ef "$REPO_DIR" ]]; then return 0; fi
+    if [[ "$dir" == / || "$dir" == . ]]; then return 1; fi
+    dir="$(dirname "$dir")"
+  done
+}
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/primoria-restore.XXXXXX")"
 # The dump is copied here: never under the public checkout (a TMPDIR inside it).
-case "$(cd "$WORK_DIR" && pwd -P)/" in
-  "$(cd "$REPO_DIR" && pwd -P)"/*)
-    rm -rf "$WORK_DIR"
-    echo '{"status":"failed","reason":"temp_dir_inside_repository"}' >&2
-    exit 1
-    ;;
-esac
+if inside_repository "$(cd "$WORK_DIR" && pwd -P)"; then
+  rm -rf "$WORK_DIR"
+  echo '{"status":"failed","reason":"temp_dir_inside_repository"}' >&2
+  exit 1
+fi
 CONTAINER="primoria-restore-drill-$$"
 VOLUME="$CONTAINER-data"
 PASSWORD="restore-drill-$RANDOM-$RANDOM"

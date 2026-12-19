@@ -9,8 +9,9 @@
 // PRIMORIA_MEDIA_BUCKET names another bucket (default lesson-media).
 // PRIMORIA_MEDIA_REFERENCED=<file> holds the objects the database dump points
 // to (a JSON array of {path, size}, from pg-restore-drill.sh): each must end up
-// in the manifest, fetched directly when the listing missed it, or the backup
-// fails. The app never deletes an object, so one the dump names is there.
+// in the manifest, fetched directly when the listing missed it, at the size its
+// row records, or the backup fails. The app never deletes an object, so one
+// the dump names is there.
 // Its output reaches a public workflow log: a failure names its kind, HTTP
 // status and attempt count, never an object name or a response.
 import { createHash } from "node:crypto";
@@ -147,7 +148,8 @@ async function worker() {
         throw error;
       }
       const data = Buffer.from(await res.arrayBuffer());
-      if (object.size !== null && data.length !== object.size) throw Object.assign(new Error("size mismatch"), { name: "SizeMismatch" });
+      // Not a transfer fault (a cut-short body fails the read): not retried.
+      if (object.size !== null && data.length !== object.size) throw Object.assign(new Error("size mismatch"), { name: "SizeMismatch", permanent: true });
       return data;
     });
     if (!body) {
@@ -178,7 +180,8 @@ try {
   // objects the dump names checked against what was copied.
   const listed = await list("", await list("", new Map()));
   await mkdir(objectsDir, { recursive: true });
-  await copy([...listed.entries()].map(([path, size]) => ({ path, size })).sort((a, b) => a.path.localeCompare(b.path)));
+  // The size a referenced object's row records, else the listing's.
+  await copy([...listed.entries()].map(([path, size]) => ({ path, size: referenced.get(path) ?? size })).sort((a, b) => a.path.localeCompare(b.path)));
   // Every listed object answered 404: the downloads are broken, not the bucket emptied.
   if (listed.size > 0 && manifest.length === 0) throw new BackupError("downloads_unavailable", { listed: listed.size });
   const copied = new Set(manifest.map((object) => object.path));

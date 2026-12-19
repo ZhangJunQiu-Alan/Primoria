@@ -42,6 +42,10 @@ export type SubjectCandidate = {
   graphId: string;
   subject: string;
   startTopicId: string;
+  // A topic or concept the goal or intake target names in this subject: the
+  // chip builds it rather than the whole subject.
+  targetConceptId?: string | null;
+  targetConceptIds?: string[];
 };
 
 export type PositioningDiagnostics = {

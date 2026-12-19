@@ -16,6 +16,7 @@ import {
   getCodeDraft,
   pruneCodeDraft,
   saveCodeDraft,
+  showCodeDraftBlock,
   showsDraft,
   subscribeCodeDrafts,
   unsaved,
@@ -68,6 +69,8 @@ export function CodeBlockView({
 }) {
   const key = courseId ? codeDraftKey(courseId, block.id, lessonCreatedAt) : null;
   const draft = useShownDraft(key, lessonVersion);
+  // While mounted, the reader shows this block in this creation of its lesson.
+  useEffect(() => (key ? showCodeDraftBlock(key) : undefined), [key]);
   // A draft keeps its editor, in the language it was written in, when the
   // block is rewritten into one that cannot run here.
   const lang = runnableLanguage(draft ? draft.base.language : block.language);

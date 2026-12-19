@@ -440,7 +440,9 @@ function courseArtifactFromSummary(summary: unknown, status: "generating" | "rea
   return parsed.success ? parsed.data : null;
 }
 
-type MenuItem = { graphId: string; subject: string; startTopicId: string };
+// A subject chip: where its course starts, and the concepts the goal or the
+// intake target names there (none: the whole subject).
+type MenuItem = { graphId: string; subject: string; startTopicId: string; targetConceptId: string | null; targetConceptIds: string[] };
 type CourseTopicAnchor = {
   graphId: string;
   startTopicId: string;
@@ -588,10 +590,14 @@ class LearningGoalTask {
             .filter((c: { graphId?: unknown; startTopicId?: unknown }) =>
               typeof c.graphId === "string" && typeof c.startTopicId === "string",
             )
-            .map((c: { graphId: string; subject?: string; startTopicId: string }) => ({
+            .map((c: { graphId: string; subject?: string; startTopicId: string; targetConceptId?: unknown; targetConceptIds?: unknown }) => ({
               graphId: c.graphId,
               subject: typeof c.subject === "string" ? c.subject : c.graphId,
               startTopicId: c.startTopicId,
+              targetConceptId: typeof c.targetConceptId === "string" ? c.targetConceptId : null,
+              targetConceptIds: Array.isArray(c.targetConceptIds)
+                ? c.targetConceptIds.filter((id): id is string => typeof id === "string")
+                : [],
             })),
           message: typeof plan.message === "string" ? plan.message : "",
           phase: "clarify_subject",
@@ -941,8 +947,8 @@ function LearningGoalCard({ query, graphId }: { query?: string; graphId?: string
                     onClick={() => task?.startCourseBuild({
                       graphId: item.graphId,
                       startTopicId: item.startTopicId,
-                      targetConceptId: null,
-                      targetConceptIds: [],
+                      targetConceptId: item.targetConceptId,
+                      targetConceptIds: item.targetConceptIds,
                       scope: "canonical",
                       learningGoal: null,
                       clarifySourceQuery: query,

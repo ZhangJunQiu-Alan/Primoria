@@ -70,6 +70,8 @@ const snapshot = () =>
 const readerBlock = () => reader.lessons[0].blocks?.[0] as unknown as Block;
 const readerLesson = () => reader.lessons[0];
 function draw() {
+  // A lesson gone from the reader leaves its drafts to recovery.
+  if (!reader.lessons.length) return void root!.render(createElement(CodeDraftRecovery, { course: reader }));
   root!.render(createElement(CodeBlockView, {
     block: readerBlock() as never,
     courseId,
@@ -518,6 +520,44 @@ describe("saving a code block", () => {
     expect(editor.value).toBe("print(2) # more");
     expect(leavePage()).toBe(true);
   });
+
+  for (const [how, newer] of [
+    ["removed the lesson", () => ({ ...snapshot(), version: 2, lessons: [] })],
+    ["created the lesson again", () => ({ ...snapshot(), version: 2, lessons: [{ ...snapshot().lessons[0], createdAt: 2000, version: 1, blocks: [{ ...opened, code: "print(9)" }] }] })],
+  ] as const) {
+    it(`keeps the draft for recovery when a newer snapshot ${how} before the latest version came in`, async () => {
+      server.created = 1000;
+      server.version = 8;
+      reader = snapshot();
+      await render();
+      server.block = { ...server.block, code: "print(3)" };
+      server.version += 1;
+      await type("print(2)");
+      fetchMock.mockImplementationOnce(async () => new Response("", { status: 409 }));
+      await save();
+      // The course read (still holding the lesson as this draft knew it) is slow.
+      let answer!: () => void;
+      const stale = snapshot();
+      fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+        answer = () => resolve(new Response(JSON.stringify({ course: stale }), { status: 200 }));
+      }));
+      await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+      // Folder sync meanwhile: the reader takes in a newer snapshot.
+      await act(async () => {
+        reader = mergeCourseSnapshot(reader, newer() as unknown as Course);
+        draw();
+      });
+      await act(async () => { answer(); await tick(); });
+      await act(async () => { await tick(); });
+      // The older read changes neither the reader nor the draft.
+      expect(reader.lessons.map((lesson) => lesson.createdAt)).toEqual(newer().lessons.map((lesson) => lesson.createdAt));
+      expect(getCodeDraft(codeDraftKey(courseId, "code1", 1000))).toMatchObject({ code: "print(2)", loading: false });
+      await act(async () => { root!.render(createElement(CodeDraftRecovery, { course: reader })); });
+      expect([...container.querySelectorAll(".code-draft-recovery pre")].map((pre) => pre.textContent)).toEqual(["print(2)"]);
+      expect(leavePage()).toBe(true);
+      discardCodeDraft(codeDraftKey(courseId, "code1", 1000));
+    });
+  }
 
   it("keeps the draft when the latest version cannot be read", async () => {
     server.block = { ...server.block, code: "print(3)" };

@@ -23,8 +23,17 @@ failed() {
 [[ "$RUN_ID" =~ ^[0-9]+$ ]] || failed run_id_not_numeric
 [[ -r "$IDENTITY" ]] || failed identity_unreadable
 
-REPO_REAL="$(cd "$REPO_DIR" && pwd -P)"
-inside_repository() { case "$1/" in "$REPO_REAL"/*) return 0 ;; esac; return 1; }
+# Inside the checkout: the directory is the checkout or below it. -ef compares
+# the directories themselves, so neither a symlink nor another capitalization
+# of the path (a case-insensitive macOS volume) gets past it.
+inside_repository() {
+  local dir="$1"
+  while :; do
+    if [[ "$dir" -ef "$REPO_DIR" ]]; then return 0; fi
+    if [[ "$dir" == / || "$dir" == . ]]; then return 1; fi
+    dir="$(dirname "$dir")"
+  done
+}
 KEEP="${PRIMORIA_BACKUP_KEEP_DIR:-}"
 if [[ -n "$KEEP" ]]; then
   mkdir -p "$KEEP"
@@ -72,14 +81,17 @@ NODE
 PRIMORIA_RESTORE_DUMP="${dumps[0]}" PRIMORIA_RESTORE_MEDIA_PATHS="$WORK/media-referenced.json" \
   "$REPO_DIR/scripts/pg-restore-drill.sh"
 
-# Every object the restored media rows point to is in the copied bucket.
+# Every object the restored media rows point to is in the copied bucket, at
+# the size its row records (the manifest's sizes were checked above).
 node - "$WORK/media" "$WORK/media-referenced.json" <<'NODE'
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const [media, file] = process.argv.slice(2);
-const copied = new Set(JSON.parse(readFileSync(join(media, "manifest.json"), "utf8")).objects.map((object) => object.path));
+const copied = new Map(JSON.parse(readFileSync(join(media, "manifest.json"), "utf8")).objects.map((object) => [object.path, object.size]));
 const referenced = JSON.parse(readFileSync(file, "utf8"));
 const missing = referenced.filter((object) => !copied.has(object.path)).length;
 if (missing) throw new Error(`${missing} of ${referenced.length} media objects the dump points to are not in the backup`);
+const resized = referenced.filter((object) => object.size !== null && copied.get(object.path) !== object.size).length;
+if (resized) throw new Error(`${resized} of ${referenced.length} media objects differ in size from the rows that point to them`);
 console.log(JSON.stringify({ media: "covers the dump", referenced: referenced.length }));
 NODE

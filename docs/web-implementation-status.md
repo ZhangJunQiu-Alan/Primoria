@@ -53,7 +53,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   cut short or a 401, reads the course first, and the draft is dropped only
   once the reader has the block; a failed read, or one without the block,
   keeps it, and the editor is read-only meanwhile, with any change that comes
-  through kept and the course read again before it is dropped), and a mind
+  through kept and the course read again before it is dropped; a read
+  overtaken by a newer snapshot that removed or recreated the lesson leaves the
+  draft for recovery, as the reader no longer shows its block), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -355,7 +357,9 @@ subject rules and the reading of a scope ("linear algebra for deep learning";
 Exact topic anchors come from the goal, else from the intake "target" answer,
 which the Tutor sends as a field of its own (never parsed back out of the
 combined query, where a purpose answer could imitate it or a long one cut it
-off). A goal that matches nothing
+off). When the curriculum has to be asked, each subject chip starts at the
+topic the goal or the target names in that subject, so picking one builds
+that topic, not the whole subject. A goal that matches nothing
 gets the fallback message in the Tutor's language.
 
 ## Remaining hardening

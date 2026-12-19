@@ -14,7 +14,7 @@ const script = join(repo, "scripts/backup-media.mjs");
 const SECRET = "PRIVATEMARKER";
 
 type Bucket = Map<string, Buffer>;
-type Hooks = { onList?: (call: number) => void; status?: (path: string) => number | null; listBody?: () => string };
+type Hooks = { onList?: (call: number) => void; status?: (path: string) => number | null; listBody?: () => string; unlisted?: Set<string> };
 
 let server: Server | null = null;
 let dir: string | null = null;
@@ -32,6 +32,7 @@ async function serve(bucket: Bucket, hooks: Hooks = {}) {
         const { prefix, limit, offset } = JSON.parse(raw) as { prefix: string; limit: number; offset: number };
         const level = new Map<string, { name: string; id: string | null; metadata?: { size: number } }>();
         for (const [path, body] of bucket) {
+          if (hooks.unlisted?.has(path)) continue;
           if (prefix && !path.startsWith(`${prefix}/`)) continue;
           const rest = prefix ? path.slice(prefix.length + 1) : path;
           const [head, ...tail] = rest.split("/");
@@ -175,6 +176,21 @@ describe("the media backup", () => {
     expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "referenced_missing", missing: 2, referenced: 3 });
     expect(result.stderr + result.stdout).not.toContain(SECRET);
     await expect(readFile(join(result.out, "manifest.json"))).rejects.toThrow();
+  }, 60_000);
+
+  it("refuses an object of another size than its row records, listed or fetched directly", async () => {
+    const bucket: Bucket = new Map([["a.png", image(1)], [`lesson-images/${SECRET}.png`, image(2)]]);
+    for (const unlisted of [new Set<string>(), new Set([`lesson-images/${SECRET}.png`])]) {
+      const result = await backup(await serve(bucket, { unlisted }), 1000, [
+        { path: "a.png", size: image(1).length },
+        { path: `lesson-images/${SECRET}.png`, size: image(2).length + 100 },
+      ]);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stderr.trim())).toMatchObject({ status: "failed", reason: "download_failed", attempts: 1, error: "SizeMismatch" });
+      expect(result.stderr + result.stdout).not.toContain(SECRET);
+      await new Promise<void>((done) => server!.close(() => done()));
+      server = null;
+    }
   }, 60_000);
 
   it("fails when every listed object answers 404", async () => {
