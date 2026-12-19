@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,6 +16,16 @@ const MARKER = "PRIVATE_MARKER";
 const swapped = repo.replace(/[^/]+$/, (name) => [...name].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join(""));
 const caseAlias = swapped !== repo && existsSync(swapped) ? swapped : null;
 const aliased = (path: string) => join(caseAlias!, relative(repo, path));
+
+// A path outside the checkout as written, inside it on disk: a symlink into
+// the checkout, then "..". (Not path.join, which would drop the "..".)
+function throughSymlink() {
+  const inside = scratch(repo);
+  mkdirSync(join(inside, "deep"));
+  const outside = scratch();
+  symlinkSync(join(inside, "deep"), join(outside, "link"));
+  return `${outside}/link/..`;
+}
 
 // A repository of its own with a linked worktree, outside this checkout.
 function linkedWorktrees() {
@@ -162,6 +172,21 @@ describe("the backup verifier", () => {
     expect(result.calls).toBe("");
   });
 
+  it("refuses a temporary or kept directory inside the checkout on disk, though not as written", () => {
+    for (const env of [
+      { TMPDIR: throughSymlink() },
+      { TMPDIR: throughSymlink(), PRIMORIA_BACKUP_KEEP_DIR: join(scratch(), "keep") },
+    ]) {
+      const result = verify(env);
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
+      expect(result.calls).toBe("");
+    }
+    const kept = verify({ PRIMORIA_BACKUP_KEEP_DIR: throughSymlink() });
+    expect(JSON.parse(kept.stderr.trim())).toEqual({ status: "failed", reason: "keep_dir_inside_repository" });
+    expect(kept.calls).toBe("");
+  });
+
   it("refuses a kept directory inside the checkout before downloading anything", () => {
     const result = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(scratch(repo), "keep") });
     expect(result.status).toBe(1);
@@ -175,6 +200,7 @@ describe("the restore drill", () => {
     ["", () => scratch(repo)],
     [" under another capitalization", () => aliased(scratch(repo))],
     [" (a linked worktree)", () => linkedWorktrees().linked],
+    [" on disk, though not as written", throughSymlink],
   ] as const) {
     it.skipIf(how === " under another capitalization" && !caseAlias)(`refuses a temporary directory inside the checkout${how} before copying the dump`, () => {
       const root = scratch();
@@ -184,6 +210,7 @@ describe("the restore drill", () => {
       mkdirSync(join(root, "bin"));
       stub(join(root, "bin"), "docker", "exit 0");
       writeFileSync(join(root, "primoria-test.dump"), "dump bytes");
+      const before = readdirSync(inside);
       const result = spawnSync("bash", [join(repo, "scripts/pg-restore-drill.sh")], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, TMPDIR: inside, PRIMORIA_BACKUP_ENV_FILE: "/dev/null", PRIMORIA_RESTORE_DUMP: join(root, "primoria-test.dump") },
@@ -191,7 +218,7 @@ describe("the restore drill", () => {
       expect(result.status).toBe(1);
       expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
       expect(readFileSync(log, "utf8")).toBe("");
-      expect(readdirSync(inside)).toEqual([]);
+      expect(readdirSync(inside)).toEqual(before);
     });
   }
 });

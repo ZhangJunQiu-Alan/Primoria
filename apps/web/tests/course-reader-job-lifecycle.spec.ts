@@ -14,6 +14,7 @@ vi.mock("next/link", () => ({ default: ({ children }: { children: unknown }) => 
 const { CourseDetailClient } = await import("@/components/course/course-detail-client");
 const { I18nProvider } = await import("@/lib/i18n/client");
 const { getDictionary } = await import("@/lib/i18n/dictionaries");
+const { codeDraftKey, discardCodeDraft, editCodeDraft, getCodeDraft, loadLatestCode } = await import("@/components/course/code-drafts");
 
 const roots = new Set<Root>();
 const quiz = {
@@ -158,6 +159,49 @@ describe("the reader when the lesson's job stops without publishing", () => {
       });
     }, 15_000);
   }
+
+  it("leaves a code draft for recovery when a read of the course comes in after the course was removed", async () => {
+    const code = { id: "code1", type: "code", title: "Loop", language: "python", explanation: "Run it", code: "print(1)" };
+    const held = course({ blocks: [quiz, code], createdAt: 5 } as never);
+    const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+    let gone = false;
+    let late: ((response: Response) => void) | null = null;
+    let lateArmed = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/lesson-generation-jobs")) return json({ jobs: [job("running")] });
+      if (url === "/api/courses/c1") {
+        if (lateArmed) {
+          lateArmed = false;
+          return new Promise<Response>((resolve) => { late = resolve; });
+        }
+        return gone ? json({ error: "Course not found." }, 404) : json({ course: held });
+      }
+      return json({});
+    }));
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.add(root);
+    await act(async () => root.render(createElement(
+      I18nProvider,
+      { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
+      createElement(CourseDetailClient, { initialCourse: held, initialLessonId: "l1", initialLessonJobs: [job("running")], copilotEnabled: false }),
+    )));
+    const key = codeDraftKey("c1", "code1", 5);
+    editCodeDraft(key, "learner work", { base: { code: "print(1)", language: "python" }, known: 1 });
+    // "Load the latest version": its read of the course (still holding the block) is slow.
+    lateArmed = true;
+    const loading = loadLatestCode(key, { courseId: "c1", blockId: "code1" });
+    // Meanwhile the course goes, and the reader says so.
+    gone = true;
+    await waitFor(() => expect(container.textContent).toContain("This course was removed"), 10_000);
+    await act(async () => {
+      late!(json({ course: held }));
+      await loading;
+    });
+    expect(getCodeDraft(key)).toMatchObject({ code: "learner work", loading: false });
+    discardCodeDraft(key);
+  }, 20_000);
 
   it("stops, and says so, when the whole course went with its last lecture", async () => {
     const { stop, courseReadsAfter } = server({ jobs: [], course: null });

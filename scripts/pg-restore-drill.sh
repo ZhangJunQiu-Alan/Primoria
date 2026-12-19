@@ -39,9 +39,19 @@ inside_repository() {
     dir="$(dirname "$dir")"
   done
 }
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/primoria-restore.XXXXXX")"
-# The dump is copied here: never under the public checkout (a TMPDIR inside it).
-if inside_repository "$(cd "$WORK_DIR" && pwd -P)"; then
+# The dump is copied under TMPDIR: never inside a checkout. It is taken as
+# the filesystem has it (cd -P), as mktemp will, so a symlink followed by ".."
+# cannot point the check at another directory.
+if ! TMP_PARENT="$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"; then
+  echo '{"status":"failed","reason":"temp_dir_unusable"}' >&2
+  exit 1
+fi
+if inside_repository "$TMP_PARENT"; then
+  echo '{"status":"failed","reason":"temp_dir_inside_repository"}' >&2
+  exit 1
+fi
+WORK_DIR="$(mktemp -d "$TMP_PARENT/primoria-restore.XXXXXX")"
+if inside_repository "$(cd -P -- "$WORK_DIR" && pwd -P)"; then
   rm -rf "$WORK_DIR"
   echo '{"status":"failed","reason":"temp_dir_inside_repository"}' >&2
   exit 1

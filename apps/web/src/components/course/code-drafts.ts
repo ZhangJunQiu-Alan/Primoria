@@ -54,11 +54,15 @@ export function readCodeDraftsFrom(courseId: string, read: () => { lessons: Less
   };
 }
 
-/** Whether the course's reader holds the block as code in that creation of its lesson. */
-function readerHolds(courseId: string, blockId: string, created: number | null): boolean {
+/** Whether the course's open reader holds the block as code in that creation
+ * of its lesson, at least as new as `read` (a reader opened again since the
+ * read began may not have been given it). */
+function readerHolds(courseId: string, blockId: string, created: number | null, read: Lesson): boolean {
   const lessons = readers.get(courseId)?.().lessons ?? [];
   const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === blockId));
-  return holder?.blocks?.find((block) => block.id === blockId)?.type === "code" && (created === null || holder.createdAt === created);
+  return holder?.blocks?.find((block) => block.id === blockId)?.type === "code"
+    && (created === null || holder.createdAt === created)
+    && holder.id === read.id && holder.version >= read.version;
 }
 let revision = 0;
 
@@ -183,8 +187,8 @@ export async function loadLatestCode(
   const [, , created] = JSON.parse(key) as [string, string, number | null];
   const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === target.blockId));
   const held = holder?.blocks?.find((block) => block.id === target.blockId);
-  const current = held?.type === "code" && (created === null || holder?.createdAt === created)
-    && readerHolds(target.courseId, target.blockId, created);
+  const current = !!holder && held?.type === "code" && (created === null || holder.createdAt === created)
+    && readerHolds(target.courseId, target.blockId, created, holder);
   // Edited while the course was read (the editor is read-only then, but a
   // change may still come through): those edits are kept. The next "load the
   // latest" drops them at once only if the reader now has the block as the

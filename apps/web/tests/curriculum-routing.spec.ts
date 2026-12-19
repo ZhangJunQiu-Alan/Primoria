@@ -316,21 +316,25 @@ describe("curriculum routing policy", () => {
     expect(named.flatMap((bundle) => bundle.conceptIds)).toEqual(expect.arrayContaining(topic.conceptIds.map((concept) => concept.conceptId)));
   });
 
-  it("does not let a word that holds a name stand in for the intake target on a chip", async () => {
-    const reject = async () => { throw new Error("must not be called"); };
-    const deps = { searchKnowledgeGraphNodes: reject, runStage2Positioning: reject, selectGoalScope: reject } as never;
-    const questions = fallbackIntakeQuestions("en");
-    const goal = "I want a chemistry course that examines everyday reactions.";
-    const answers = { background: { option: 0, detail: "" }, purpose: { option: 0, detail: "" }, target: { option: 1, detail: "Isotopes" } };
-    const { result } = await positionLearningGoal(
-      { query: intakeGoal(goal, questions, answers), learnerGoal: goal, intakeTarget: intakeTargetAnswer(questions, answers)!, language: "en" },
-      deps,
-    );
-    const plan = planFromPositioning(result);
-    expect(plan.branch).toBe("clarify_subject");
-    const chip = plan.branch === "clarify_subject" ? plan.candidates.find((candidate) => candidate.graphId === "a_level_chemistry") : undefined;
-    expect(chip).toMatchObject({ startTopicId: "che_atomic", targetConceptId: "che_isotopes", targetConceptIds: ["che_isotopes"] });
-  });
+  for (const goal of [
+    "I want a chemistry course that examines everyday reactions.",
+    "I want to study the chemistry of a mine's runoff.",
+  ]) {
+    it(`does not let words that only hold a name stand in for the intake target on a chip: "${goal}"`, async () => {
+      const reject = async () => { throw new Error("must not be called"); };
+      const deps = { searchKnowledgeGraphNodes: reject, runStage2Positioning: reject, selectGoalScope: reject } as never;
+      const questions = fallbackIntakeQuestions("en");
+      const answers = { background: { option: 0, detail: "" }, purpose: { option: 0, detail: "" }, target: { option: 1, detail: "Isotopes" } };
+      const { result } = await positionLearningGoal(
+        { query: intakeGoal(goal, questions, answers), learnerGoal: goal, intakeTarget: intakeTargetAnswer(questions, answers)!, language: "en" },
+        deps,
+      );
+      const plan = planFromPositioning(result);
+      expect(plan.branch).toBe("clarify_subject");
+      const chip = plan.branch === "clarify_subject" ? plan.candidates.find((candidate) => candidate.graphId === "a_level_chemistry") : undefined;
+      expect(chip).toMatchObject({ startTopicId: "che_atomic", targetConceptId: "che_isotopes", targetConceptIds: ["che_isotopes"] });
+    });
+  }
 
   it("sends a clarification chip's named targets to the course build", () => {
     const tutor = readFileSync(new URL("../src/hooks/use-primoria-copilot.tsx", import.meta.url), "utf8");

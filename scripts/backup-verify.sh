@@ -36,18 +36,20 @@ inside_repository() {
   done
 }
 # The restore drill copies the dump under TMPDIR, kept directory or not: it is
-# refused here, before anything is downloaded.
-TMP_PARENT="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || failed temp_dir_unusable
+# refused here, before anything is downloaded. Directories are taken as the
+# filesystem has them (cd -P), so a symlink followed by ".." cannot point a
+# check at another directory (the drill resolves TMPDIR the same way).
+TMP_PARENT="$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || failed temp_dir_unusable
 if inside_repository "$TMP_PARENT"; then failed temp_dir_inside_repository; fi
 KEEP="${PRIMORIA_BACKUP_KEEP_DIR:-}"
 if [[ -n "$KEEP" ]]; then
   mkdir -p "$KEEP"
-  WORK="$(cd "$KEEP" && pwd -P)"
+  WORK="$(cd -P -- "$KEEP" && pwd -P)"
   if inside_repository "$WORK"; then failed keep_dir_inside_repository; fi
 else
   WORK="$(mktemp -d "$TMP_PARENT/primoria-verify.XXXXXX")"
   trap 'rm -rf "$WORK"' EXIT
-  WORK="$(cd "$WORK" && pwd -P)"
+  WORK="$(cd -P -- "$WORK" && pwd -P)"
 fi
 
 (cd "$REPO_DIR" && gh run download "$RUN_ID" -n "primoria-backup-$RUN_ID" -D "$WORK/artifact")

@@ -161,26 +161,42 @@ function compact(value: string) {
 }
 
 // Words, with a run of Han characters kept apart from Latin letters it is
-// written against ("学习Node.js" gives 学习, node, js).
+// written against ("学习Node.js" gives 学习, node, js). A word is glued to the
+// one before it when no space parts them (the "js" of "Node.js", the "s" of
+// "mine's").
 function words(value: string) {
-  return value.normalize("NFKC").toLocaleLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? [];
+  const text = value.normalize("NFKC").toLocaleLowerCase();
+  const found: { text: string; glued: boolean }[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu)) {
+    found.push({ text: match[0], glued: found.length > 0 && !/\s/u.test(text.slice(end, match.index)) });
+    end = match.index + match[0].length;
+  }
+  return found;
 }
 
 // Whether the query names `name`. A name in Han script, written without
-// spaces, is found inside the text; any other is matched as whole words (its
-// words in a row, or run together, possibly as a plural), so "examines" does
-// not name "Amines".
+// spaces, is found inside the text; any other is matched as whole words, possibly
+// as a plural: its words in a row, or run together. The query's words may be
+// joined only where they are glued or where the name's own words meet, so
+// neither "examines" nor "a mine's" names "Amines", while "NodeJS", "Node.js"
+// and "Node JS" all name "Node.js".
 function namesIn(query: string) {
   const compactQuery = compact(query);
   const queryWords = words(query);
   return (name: string) => {
     if (/\p{Script=Han}/u.test(name)) return compactQuery.includes(compact(name));
-    const wanted = compact(name);
+    const nameWords = words(name).map((word) => word.text);
+    const wanted = nameWords.join("");
     if (!wanted) return false;
+    const seams = new Set<number>();
+    let length = 0;
+    for (const word of nameWords.slice(0, -1)) seams.add(length += word.length);
     for (let start = 0; start < queryWords.length; start += 1) {
       let joined = "";
       for (let end = start; end < queryWords.length; end += 1) {
-        joined += queryWords[end];
+        if (end > start && !queryWords[end].glued && !seams.has(joined.length)) break;
+        joined += queryWords[end].text;
         if (joined === wanted || joined === `${wanted}s` || joined === `${wanted}es`) return true;
         if (!wanted.startsWith(joined)) break;
       }

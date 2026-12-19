@@ -579,10 +579,35 @@ describe("saving a code block", () => {
 
   it("is handed the reader's course as the reader takes each update in, before it renders it", () => {
     const client = readFileSync(resolve(__dirname, "../src/components/course/course-detail-client.tsx"), "utf8");
-    expect(client).toContain("useEffect(() => readCodeDraftsFrom(course.id, () => courseRef.current), [course.id]);");
+    expect(client).toContain("useEffect(() => readCodeDraftsFrom(course.id, () => (removedRef.current ? { lessons: [] } : courseRef.current)), [course.id]);");
+    // A removed course is known at once too, and only through markCourseRemoved.
+    expect(client).toContain("removedRef.current = true;\n    setCourseRemoved(true);");
+    expect(client.match(/setCourseRemoved\(/g)).toHaveLength(1);
     expect(client).toContain("courseRef.current = update(courseRef.current);\n    setCourseState(courseRef.current);");
     // No update reaches the state around the reference.
     expect(client.match(/setCourseState\(/g)).toHaveLength(1);
+  });
+
+  it("keeps the draft when the reader was opened again, on an older copy, while the latest version was read", async () => {
+    server.block = { ...server.block, code: "print(3)" };
+    server.version += 1;
+    await type("print(2)");
+    fetchMock.mockImplementationOnce(async () => new Response("", { status: 409 }));
+    await save();
+    let answer!: () => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      answer = () => resolve(new Response(JSON.stringify({ course: snapshot() }), { status: 200 }));
+    }));
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    // The learner leaves and comes back: a new reader opens on the course as
+    // it was, without the version the read is about to bring.
+    const older = { ...reader, lessons: reader.lessons.map((lesson) => ({ ...lesson, version: 1, blocks: [opened] })) } as unknown as Course;
+    closeReader?.();
+    closeReader = readCodeDraftsFrom(courseId, () => older);
+    await act(async () => { answer(); await tick(); });
+    await act(async () => { await tick(); });
+    expect(getCodeDraft(codeDraftKey(courseId, "code1"))).toMatchObject({ code: "print(2)", loading: false });
+    expect(leavePage()).toBe(true);
   });
 
   it("keeps the draft when the latest version cannot be read", async () => {

@@ -587,7 +587,8 @@ It downloads the run's artifact, decrypts it in a private temporary directory
 outside the checkout (removed when it ends; a `TMPDIR` inside this checkout
 or any other Git working tree, such as another worktree of the repository, is
 refused before anything is downloaded, kept directory or not, by the drill
-too, under any spelling of its path), checks the dump's checksum and every media object against the
+too, under any spelling of its path and as the filesystem resolves it, a
+symlink followed by `..` included), checks the dump's checksum and every media object against the
 manifest, restores the dump with `pg-restore-drill.sh` and checks that the
 media covers every object its rows point to, at the sizes they record. `PRIMORIA_BACKUP_KEEP_DIR=<dir outside any checkout>`
 keeps the decrypted backup there instead; its `media/objects/…` go back to the

@@ -86,11 +86,19 @@ describe("deterministic learning-goal policy", () => {
   it("finds a Latin-script name only as whole words", () => {
     // "examines" holds "amines"; "chemistry" holds no topic.
     expect(findExactNamedGoalAnchor("I want a chemistry course that examines everyday reactions.", ["a_level_chemistry"])).toBeNull();
+    // Words a space parts are not run together into one name: "a mine's" gives a, mine, s.
+    expect(findExactNamedGoalAnchor("I want to study the chemistry of a mine's runoff.", ["a_level_chemistry"])).toBeNull();
+    expect(findExactNamedGoalAnchor("I want a chemistry course on a mine’s wastewater.", ["a_level_chemistry"])).toBeNull();
+    expect(findExactNamedGoalAnchor("I want a chemistry course on amines.", ["a_level_chemistry"])).toMatchObject({ conceptId: "che_amines" });
     // Run together, as a plural, or written against Chinese, it is still named.
     expect(findExactNamedGoalAnchor("In the Mainland China senior high school biology curriculum, focus on cell chemistry and membranes", ["senior_secondary_biology"]))
       .toMatchObject({ topicId: "cn_sh_bio_topic_cell_chemistry_membrane" });
     expect(findExactNamedGoalAnchor("在Web 应用开发中，我想深入理解Node.js", ["web_applications"])).toMatchObject({ conceptId: "web_node" });
     expect(findExactNamedGoalAnchor("在Web 应用开发中，我想深入理解NodeJS", ["web_applications"])).toMatchObject({ conceptId: "web_node" });
+    // Parted where the name's own words meet, or by a hyphen, not a space.
+    expect(findExactNamedGoalAnchor("In web applications I want to understand Node JS", ["web_applications"])).toMatchObject({ conceptId: "web_node" });
+    expect(findExactNamedGoalAnchor("In web applications I want to learn about data-bases", ["web_applications"])).toMatchObject({ topicId: "web_data" });
+    expect(findExactNamedGoalAnchor("In web applications I want to learn about data bases", ["web_applications"])).toBeNull();
   });
 
   it("finds an exact bilingual topic or concept inside an explicit graph", () => {

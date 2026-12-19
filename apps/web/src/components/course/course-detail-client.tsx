@@ -491,11 +491,17 @@ export function CourseDetailClient({
     courseRef.current = update(courseRef.current);
     setCourseState(courseRef.current);
   }, []);
-  useEffect(() => readCodeDraftsFrom(course.id, () => courseRef.current), [course.id]);
   // The course is gone (its folder's last lecture was deleted, say): nothing
   // here is polled or shown any more.
   const [courseRemoved, setCourseRemoved] = useState(false);
-  const markCourseRemoved = useCallback(() => setCourseRemoved(true), []);
+  // Known at once, like the course: a removed course holds no block for a
+  // code draft's "load the latest version" to rely on, whatever comes later.
+  const removedRef = useRef(false);
+  const markCourseRemoved = useCallback(() => {
+    removedRef.current = true;
+    setCourseRemoved(true);
+  }, []);
+  useEffect(() => readCodeDraftsFrom(course.id, () => (removedRef.current ? { lessons: [] } : courseRef.current)), [course.id]);
   const { jobsByLessonId, setJobs: setLessonJobs, refresh: refreshLessonJobs } = useLessonGenerationJobs(course.id, initialLessonJobs);
   const currentLesson = useMemo(() => currentCourseLesson(course, initialLessonId), [course, initialLessonId]);
   const currentLessonId = currentLesson?.id ?? null;
@@ -614,7 +620,7 @@ export function CourseDetailClient({
       try {
         const res = await fetch(`/api/courses/${course.id}`, { cache: "no-store", signal: controller.signal });
         if (res.status === 404) {
-          if (!cancelled) setCourseRemoved(true);
+          if (!cancelled) markCourseRemoved();
           return;
         }
         if (!res.ok) return;
@@ -631,7 +637,7 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, followingJob, courseRemoved, takeCourse]);
+  }, [course.id, followingJob, courseRemoved, takeCourse, markCourseRemoved]);
 
   // The shown lesson out of step with its job once that job stops: published
   // but still shown as a preview, or shown as generating with no job running
@@ -652,7 +658,7 @@ export function CourseDetailClient({
           refreshLessonJobs(controller.signal),
         ]);
         if (res.status === 404) {
-          if (!cancelled) setCourseRemoved(true);
+          if (!cancelled) markCourseRemoved();
           return;
         }
         if (!res.ok) return;
@@ -669,7 +675,7 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, lessonOutOfStep, refreshLessonJobs, takeCourse]);
+  }, [course.id, lessonOutOfStep, refreshLessonJobs, takeCourse, markCourseRemoved]);
 
   // After a recommendation is accepted (a lesson job was enqueued), refetch the
   // course (the new/next lesson now exists) and its lesson jobs, then remount the
@@ -680,7 +686,7 @@ export function CourseDetailClient({
         fetch(`/api/courses/${course.id}`, { cache: "no-store" }),
         fetch(`/api/courses/${course.id}/lesson-generation-jobs`, { cache: "no-store" }),
       ]);
-      if (courseRes.status === 404) setCourseRemoved(true);
+      if (courseRes.status === 404) markCourseRemoved();
       if (courseRes.ok) {
         const { course: next } = (await courseRes.json()) as { course?: Course };
         if (next) takeCourse((prev) => mergeCourseSnapshot(prev, next));

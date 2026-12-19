@@ -56,7 +56,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   through kept and the course read again before it is dropped; a read
   overtaken by a newer snapshot that removed or recreated the lesson leaves the
   draft for recovery, whether or not React has rendered that snapshot: the
-  reader hands the draft store its course as it takes each update in), and a mind
+  reader hands the draft store its course as it takes each update in; so does
+  a course removed meanwhile, and a reader opened again on an older copy than
+  the one read), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -361,8 +363,10 @@ combined query, where a purpose answer could imitate it or a long one cut it
 off). When the curriculum has to be asked, each subject chip starts at the
 topic the goal or the target names in that subject, so picking one builds
 that topic, not the whole subject. A name in Latin script is matched as whole
-words (run together or as a plural too), so "examines" names no "Amines"; a
-name in Chinese is found inside the text. A goal that matches nothing
+words, possibly as a plural; the goal's words are run together only where
+punctuation joins them or where the name's own words meet, so neither
+"examines" nor "a mine's" names "Amines", while "NodeJS", "Node.js" and
+"Node JS" all name Node.js. A name in Chinese is found inside the text. A goal that matches nothing
 gets the fallback message in the Tutor's language.
 
 ## Remaining hardening
