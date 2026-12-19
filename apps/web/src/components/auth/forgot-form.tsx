@@ -7,12 +7,23 @@ import { AuthAlert, AuthBackLink, AuthHeading, AuthLayout } from "@/components/a
 import { ArrowIcon } from "@/components/arrow-icon";
 import { useT } from "@/lib/i18n/client";
 
-export function ForgotForm() {
+/** `available` is false when no reset email can be sent: the page then says so
+ * instead of offering a form whose every answer would be an error. */
+export function ForgotForm({ available }: { available: boolean }) {
   const t = useT();
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  if (!available) {
+    return (
+      <AuthLayout plate="sign-in">
+        <AuthBackLink />
+        <AuthHeading title={t.auth.forgotPasswordTitle} subtitle={t.auth.passwordResetUnavailable} />
+      </AuthLayout>
+    );
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();

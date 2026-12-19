@@ -13,7 +13,7 @@ page/API evidence and explicit implementation-versus-verification boundaries.
 
 ## Implemented product loop
 
-- Self-owned email/password auth, sessions, password reset, and rate limiting.
+- Self-owned email/password auth, sessions, password reset, and rate limiting. Password reset sends its link through Tencent SES; without SES configured (the hosted demo) the sign-in form hides "Forgot password?" and `/forgot` says recovery is off instead of offering a form that can only fail.
 - Cold-start onboarding for learning goal, KG anchor, confirmed education
   stage/curriculum, optional background Facts intake, unchanged Tutor Style,
   first-course readiness, stale-run recovery, and asynchronous fact extraction

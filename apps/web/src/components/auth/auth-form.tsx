@@ -11,7 +11,14 @@ import { useT } from "@/lib/i18n/client";
 const SIGN_IN_HREF = "/auth/sign-in";
 const SIGN_UP_HREF = "/auth/sign-up";
 
-export function AuthForm({ mode }: { mode: "signin" | "signup" | "sign-in" | "sign-up" }) {
+export function AuthForm({
+  mode,
+  passwordReset = false,
+}: {
+  mode: "signin" | "signup" | "sign-in" | "sign-up";
+  /** Whether a reset email can be sent; without it the recovery link leads nowhere. */
+  passwordReset?: boolean;
+}) {
   const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -100,7 +107,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" | "sign-in" | "si
         <div className="auth-field">
           <div className="auth-label-row">
             <label htmlFor="auth-password">{t.auth.password}</label>
-            {!isSignUp ? <Link href="/forgot">{t.auth.forgotPassword}</Link> : null}
+            {!isSignUp && passwordReset ? <Link href="/forgot">{t.auth.forgotPassword}</Link> : null}
           </div>
           <PasswordInput
             id="auth-password"

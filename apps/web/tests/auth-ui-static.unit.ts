@@ -21,6 +21,7 @@ async function main() {
   const signUpPage = read("src/app/auth/sign-up/page.tsx");
   const loginPage = read("src/app/login/page.tsx");
   const signupPage = read("src/app/signup/page.tsx");
+  const forgotPage = read("src/app/forgot/page.tsx");
   const styles = read("src/app/globals.css");
 
   assert(authForm.includes('const SIGN_IN_HREF = "/auth/sign-in"'), "auth switch has stable sign-in route");
@@ -43,6 +44,12 @@ async function main() {
   assert(!authForm.includes("course-block-tag"), "form eyebrow copy is removed from login/signup");
   assert(!authForm.includes("auth-mode-switch"), "the duplicate sign-in/create-account segmented switch is gone");
   assert(authForm.includes('href="/forgot"'), "sign-in form exposes the password recovery route");
+  assert(authForm.includes('!isSignUp && passwordReset ? <Link href="/forgot">'), "the recovery link shows only when a reset email can be sent");
+  for (const [name, source] of [["login", loginPage], ["sign-in", signInPage]] as const) {
+    assert(source.includes("passwordReset={isPasswordResetEmailConfigured()}"), `${name} page tells the form whether reset email is configured`);
+  }
+  assert(forgotPage.includes("<ForgotForm available={isPasswordResetEmailConfigured()} />"), "forgot page knows whether reset email is configured");
+  assert(forgotForm.includes("if (!available)") && forgotForm.includes("t.auth.passwordResetUnavailable"), "forgot page says recovery is off instead of offering a form that can only fail");
   assert(authForm.includes("forgotPassword"), "sign-in form renders password recovery copy");
   assert(authForm.includes('autoComplete="email"'), "email input supports browser autofill");
   assert(authForm.includes('autoComplete={isSignUp ? "new-password" : "current-password"}'), "password autofill mode matches flow");

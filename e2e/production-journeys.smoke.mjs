@@ -519,7 +519,16 @@ async function edits() {
 }
 async function reset() {
   page = await newPage();
+  await go("/login");
+  const linked = await loc('a[href="/forgot"]').count();
   await go("/forgot");
+  if (!await loc("#auth-email").count()) {
+    // No email service: the sign-in form hides the link and this page says so.
+    note(`Recovery off · link on sign-in: ${linked ? "shown" : "hidden"} · ${await loc(".auth-page").innerText()}`);
+    if (linked) await failure(new Error("Sign-in links to a recovery page that cannot send email"));
+    else row.result = "N/A";
+    return;
+  }
   await loc("#auth-email").fill(email);
   const res = await watching("/api/auth/password-reset/request", () => loc(".auth-submit").click());
   const result = loc(".auth-sent, .auth-alert");
