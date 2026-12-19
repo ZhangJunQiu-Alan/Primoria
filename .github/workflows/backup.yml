@@ -39,10 +39,11 @@ jobs:
           for name in BACKUP_DATABASE_URL SUPABASE_URL SUPABASE_SECRET_KEY BACKUP_AGE_RECIPIENT; do
             if [ -z "${!name}" ]; then echo "::error::secret for $name is not set"; exit 1; fi
           done
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install age
         run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: Dump the database
@@ -66,7 +67,7 @@ jobs:
           tar -C "$RUNNER_TEMP/backup" -cf - db media | age -r "$BACKUP_AGE_RECIPIENT" -o "$RUNNER_TEMP/out/primoria-backup-$stamp.tar.age"
           rm -rf "$RUNNER_TEMP/backup"
           ls -l "$RUNNER_TEMP/out"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: primoria-backup-${{ github.run_id }}
           path: ${{ runner.temp }}/out/*.tar.age

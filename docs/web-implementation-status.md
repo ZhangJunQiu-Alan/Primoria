@@ -342,7 +342,8 @@ shared school subjects behind explicit goal context, explicit learner facts, or
 clarification before course creation. Subjects are read from the learner's own
 goal: intake answers added to it (such as "Math or science coursework") can
 narrow the curriculum but do not name a second subject, and the deterministic
-subject rules apply to the learner's goal alone. A goal that matches nothing
+subject rules and the reading of a scope ("linear algebra for deep learning";
+"a course for me now" names no purpose) apply to the learner's goal alone. A goal that matches nothing
 gets the fallback message in the Tutor's language.
 
 ## Remaining hardening

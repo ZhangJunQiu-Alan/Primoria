@@ -490,10 +490,12 @@ export async function positionLearningGoal(
     undefined,
   );
   let result = decision ? finalizeStage2(decision, ctx) : safeDefault(ctx);
-  if (hasGoalScopeModifier(input.query) && primarySubjectGraphId) {
+  // A scope or a second outcome is read from the learner's own words, like the
+  // subjects: an intake answer ("purpose: …") narrows nothing.
+  if (hasGoalScopeModifier(subjectQuery) && primarySubjectGraphId) {
     result = seedGoalScopedResult(primarySubjectGraphId, result, language);
   } else if (
-    hasCompositionConnector(input.query) &&
+    hasCompositionConnector(subjectQuery) &&
     explicitGraphIds.length === 0 &&
     (result.branch === "positioned" || result.branch === "clarify_subject")
   ) {

@@ -146,8 +146,10 @@ export function findPrimarySubjectGraphId(query: string): string | null {
   return null;
 }
 
+// "for" names a purpose ("linear algebra for deep learning"), not a
+// beneficiary or a time ("a course for me now").
 export function hasGoalScopeModifier(query: string) {
-  return /面向|用于|为了|通过.+(?:学习|理解)|以.+为(?:核心|重点)|\bfor\b|\boriented toward\b|\bcentered on\b|\bthrough\b/i.test(
+  return /面向|用于|为了|通过.+(?:学习|理解)|以.+为(?:核心|重点)|\bfor\b(?!\s+(?:me|myself|us|ourselves|now|today|tonight|free)\b)|\boriented toward\b|\bcentered on\b|\bthrough\b/i.test(
     query,
   );
 }

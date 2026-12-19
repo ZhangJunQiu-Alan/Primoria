@@ -219,6 +219,41 @@ describe("curriculum routing policy", () => {
     expect(scoped.result).toMatchObject({ branch: "positioned", graphId: "linear_algebra", mode: "goal_scoped" });
   });
 
+  it("does not read a beneficiary or an intake answer as a scope", async () => {
+    const rootOf = (graphId: string) => [...getTopicGraph(graphId).topics].sort((a, b) => a.defaultOrder - b.defaultOrder)[0]!;
+    const searchKnowledgeGraphNodes = vi.fn(async (input: { query: string; graphId?: string }) => {
+      const graphId = input.graphId ?? "linear_algebra";
+      const root = rootOf(graphId);
+      return {
+        encodedQuery: encodeKnowledgeGraphQuery(input.query),
+        graphId,
+        modelVersion: "test-model",
+        topK: 15,
+        results: [{
+          graphId, kind: "topic" as const, nodeId: root.topicId, name: root.name, description: null,
+          topicId: null, topicName: null, embedText: root.name, modelVersion: "test-model", distance: 0.1, similarity: 0.9,
+        }],
+      };
+    });
+    const runStage2Positioning = vi.fn(async () => ({
+      outcome: "positioned" as const, graphId: "linear_algebra", mode: "subject_start" as const, startTopicId: rootOf("linear_algebra").topicId,
+    }));
+    // The scope selector would call the library's coverage partial.
+    const selectGoalScope = vi.fn(async () => ({ coverage: "partial" as const, targetConceptIds: [], reason: "test" }));
+    const deps = { searchKnowledgeGraphNodes, runStage2Positioning, selectGoalScope } as never;
+    // Live run 6: "for me" and the purpose answer took the course out of the library.
+    const goal = "Please create a new structured course on linear algebra for me now, starting with vectors and matrix multiplication.";
+    const asked = await positionLearningGoal({ query: `${goal}. purpose: School or university coursework`, learnerGoal: goal, language: "en" }, deps);
+    expect(asked.result).toMatchObject({ branch: "positioned", graphId: "linear_algebra", mode: "subject_start" });
+    const answered = await positionLearningGoal({ query: "Teach me linear algebra. purpose: for my robotics job", learnerGoal: "Teach me linear algebra", language: "en" }, deps);
+    expect(answered.result).toMatchObject({ branch: "positioned", graphId: "linear_algebra", mode: "subject_start" });
+    expect(selectGoalScope).not.toHaveBeenCalled();
+    // A purpose in the learner's own words still scopes the course.
+    const scoped = await positionLearningGoal({ query: "linear algebra for robotics", language: "en" }, deps);
+    expect(selectGoalScope).toHaveBeenCalledTimes(1);
+    expect(scoped.result.branch).toBe("out_of_library");
+  });
+
   it("still takes the curriculum from an intake answer", () => {
     const learnerGoal = "I want to learn mathematics";
     expect(resolveCurriculumRoute({ query: `${learnerGoal}. purpose: Singapore H2 exam`, subjectQuery: learnerGoal })).toMatchObject({
