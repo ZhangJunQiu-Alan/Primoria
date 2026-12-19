@@ -139,7 +139,10 @@ Then run `VACUUM (FULL) media_assets;` in the SQL editor. Free-plan Storage is
 
 ## Vercel project
 
-- Root directory `apps/web`, framework Next.js, Node 22. Keep "Include files
+- Root directory `apps/web`, framework Next.js, Node 24 (`engines` in
+  `apps/web/package.json`; Vercel's Node 22 runtime cannot `require()` the ES
+  modules jsdom 29 loads, so the Mermaid validation worker failed to start and
+  every diagram was rejected as invalid). Keep "Include files
   outside the root directory" on: the build needs `apps/agent` and `packages/*`
   from the pnpm workspace.
 - `apps/web/vercel.json` pins the region (`sin1`, next to the database) and the
