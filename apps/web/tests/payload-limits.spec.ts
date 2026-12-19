@@ -74,12 +74,17 @@ describe("saving a block", () => {
     const base = { code: "print(1)", language: "python" };
     const saved = await PATCH(patch({ type: "code", code: "print(2)", base }), params);
     expect(saved.status).toBe(200);
-    expect(state.saveCodeBlockSource).toHaveBeenCalledWith("c1", "b1", { code: "print(2)", base }, "u1");
+    // A save from a reader opened before saves named the lesson creation (this
+    // request shape) goes to the store as naming none, which refuses it.
+    expect(state.saveCodeBlockSource).toHaveBeenCalledWith("c1", "b1", { code: "print(2)", base, lessonCreatedAt: null }, "u1");
     expect(await saved.json()).toMatchObject({ ok: true, block: { code: "print(2)" }, lesson: { id: "l1", version: 3 } });
+    await PATCH(patch({ type: "code", code: "print(2)", base, lessonCreatedAt: 1765000000000 }), params);
+    expect(state.saveCodeBlockSource).toHaveBeenLastCalledWith("c1", "b1", { code: "print(2)", base, lessonCreatedAt: 1765000000000 }, "u1");
+    expect((await PATCH(patch({ type: "code", code: "print(2)", base, lessonCreatedAt: 1.5 }), params)).status).toBe(400);
 
     // Characters Postgres cannot store are dropped, not a server error.
     await PATCH(patch({ type: "code", code: "print('a\u0000b\ud800')", base: { code: "print(2)\u0000", language: "python" } }), params);
-    expect(state.saveCodeBlockSource).toHaveBeenLastCalledWith("c1", "b1", { code: "print('ab\ufffd')", base: { code: "print(2)", language: "python" } }, "u1");
+    expect(state.saveCodeBlockSource).toHaveBeenLastCalledWith("c1", "b1", { code: "print('ab\ufffd')", base: { code: "print(2)", language: "python" }, lessonCreatedAt: null }, "u1");
 
     for (const [reason, status, code] of [["stale", 409, "stale"], ["block_changed", 409, "block_changed"], ["lesson_generating", 409, "lesson_generating"], ["not_found", 404, undefined]] as const) {
       state.saveCodeBlockSource.mockResolvedValueOnce({ ok: false, reason });

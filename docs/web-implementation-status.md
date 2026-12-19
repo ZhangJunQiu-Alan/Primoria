@@ -51,8 +51,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   learner's code stays in the editor (with "Load the latest version" to take
   the server's code: a refusal that did not bring the lesson, such as an answer
   cut short or a 401, reads the course first, and the draft is dropped only
-  once the reader has the block; a failed read keeps it, and the editor is
-  read-only meanwhile, with any change that comes through kept), and a mind
+  once the reader has the block; a failed read, or one without the block,
+  keeps it, and the editor is read-only meanwhile, with any change that comes
+  through kept and the course read again before it is dropped), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -71,7 +72,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   draft belongs to one creation of its lesson, so an old draft is offered for
   recovery instead of standing in for the new block, and its save names that
   creation: the server refuses it (409 with the new lesson) rather than
-  writing it into the new one or taking the new one's code as held. The
+  writing it into the new one or taking the new one's code as held, and
+  refuses a save that names none (a tab opened before saves named it) the
+  same way. The
   reader follows the job of the lesson the URL asks for even while it shows
   another (the requested one came back planned, or a snapshot missed it)
   until it is published. A mind map
@@ -348,7 +351,11 @@ clarification before course creation. Subjects are read from the learner's own
 goal: intake answers added to it (such as "Math or science coursework") can
 narrow the curriculum but do not name a second subject, and the deterministic
 subject rules and the reading of a scope ("linear algebra for deep learning";
-"a course for me now" names no purpose) apply to the learner's goal alone. A goal that matches nothing
+"a course for me now" names no purpose) apply to the learner's goal alone.
+Exact topic anchors come from the goal, else from the intake "target" answer,
+which the Tutor sends as a field of its own (never parsed back out of the
+combined query, where a purpose answer could imitate it or a long one cut it
+off). A goal that matches nothing
 gets the fallback message in the Tutor's language.
 
 ## Remaining hardening

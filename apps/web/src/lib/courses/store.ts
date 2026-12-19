@@ -119,7 +119,9 @@ async function saveLearnerBlock<B extends CourseBlock>(
     /** When the lesson the editor started from was created: a lesson removed
      * and created again keeps its id and its blocks' ids, and a change made in
      * the old one does not land in (or count as held by) the new one. */
-    lessonCreatedAt?: number;
+    // The lesson creation the save was made in; null when the reader did not
+    // name it (a tab opened before saves named it): refused with the lesson.
+    lessonCreatedAt?: number | null;
   },
   ownerId?: string | null,
 ): Promise<LearnerSaveResult<B>> {
@@ -162,7 +164,7 @@ async function saveLearnerBlock<B extends CourseBlock>(
 export function saveCodeBlockSource(
   courseId: string,
   blockId: string,
-  input: { code: string; base: { code: string; language: string }; lessonCreatedAt?: number },
+  input: { code: string; base: { code: string; language: string }; lessonCreatedAt: number | null },
   ownerId?: string | null,
 ): Promise<LearnerSaveResult<CodeBlock>> {
   return saveLearnerBlock<CodeBlock>(courseId, blockId, {

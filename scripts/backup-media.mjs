@@ -7,10 +7,14 @@
 //   SUPABASE_URL=… SUPABASE_SECRET_KEY=… node scripts/backup-media.mjs <out-dir>
 //
 // PRIMORIA_MEDIA_BUCKET names another bucket (default lesson-media).
+// PRIMORIA_MEDIA_REFERENCED=<file> holds the objects the database dump points
+// to (a JSON array of {path, size}, from pg-restore-drill.sh): each must end up
+// in the manifest, fetched directly when the listing missed it, or the backup
+// fails. The app never deletes an object, so one the dump names is there.
 // Its output reaches a public workflow log: a failure names its kind, HTTP
 // status and attempt count, never an object name or a response.
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 const PAGE = Number(process.env.PRIMORIA_MEDIA_LIST_PAGE) || 1000;
@@ -102,12 +106,31 @@ async function list(prefix, found) {
   }
 }
 
+async function readReferenced(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    throw new BackupError("referenced_unreadable");
+  }
+  if (!Array.isArray(parsed)) throw new BackupError("referenced_unreadable");
+  const referenced = new Map();
+  for (const entry of parsed) {
+    const size = entry?.size ?? null;
+    if (typeof entry?.path !== "string" || !entry.path || (size !== null && !Number.isInteger(size))) throw new BackupError("referenced_unreadable");
+    referenced.set(entry.path, size);
+  }
+  return referenced;
+}
+
 const objectsDir = join(out, "objects");
 const manifest = [];
 let bytes = 0;
 let vanished = 0;
+let missing = 0;
 let next = 0;
 let objects = [];
+let referenced = new Map();
 async function worker() {
   while (next < objects.length) {
     const index = next++;
@@ -128,7 +151,9 @@ async function worker() {
       return data;
     });
     if (!body) {
-      vanished += 1;
+      // An object the dump names is never let go as deleted.
+      if (object.direct) missing += 1;
+      else if (!referenced.has(object.path)) vanished += 1;
       continue;
     }
     await mkdir(dirname(target), { recursive: true });
@@ -138,16 +163,31 @@ async function worker() {
   }
 }
 
-try {
-  // Two full listings, merged: an object present throughout is in at least
-  // one of them whatever shifted, and each path is copied once.
-  const listed = await list("", await list("", new Map()));
-  objects = [...listed.entries()].map(([path, size]) => ({ path, size })).sort((a, b) => a.path.localeCompare(b.path));
-  await mkdir(objectsDir, { recursive: true });
+async function copy(list) {
+  objects = list;
+  next = 0;
   await Promise.all(Array.from({ length: 8 }, worker));
+}
+
+let direct = [];
+try {
+  const referencedFile = process.env.PRIMORIA_MEDIA_REFERENCED?.trim();
+  if (referencedFile) referenced = await readReferenced(referencedFile);
+  // Offset pages shift while objects come and go, so a listing can miss one
+  // even twice: two full listings, merged, each path copied once, and the
+  // objects the dump names checked against what was copied.
+  const listed = await list("", await list("", new Map()));
+  await mkdir(objectsDir, { recursive: true });
+  await copy([...listed.entries()].map(([path, size]) => ({ path, size })).sort((a, b) => a.path.localeCompare(b.path)));
+  // Every listed object answered 404: the downloads are broken, not the bucket emptied.
+  if (listed.size > 0 && manifest.length === 0) throw new BackupError("downloads_unavailable", { listed: listed.size });
+  const copied = new Set(manifest.map((object) => object.path));
+  direct = [...referenced].filter(([path]) => !copied.has(path)).map(([path, size]) => ({ path, size, direct: true }));
+  await copy(direct);
+  if (missing) throw new BackupError("referenced_missing", { missing, referenced: referenced.size });
   manifest.sort((a, b) => a.path.localeCompare(b.path));
   await writeFile(join(out, "manifest.json"), JSON.stringify({ bucket, objects: manifest }, null, 2));
 } catch (error) {
   fail(error);
 }
-console.log(JSON.stringify({ status: "ok", bucket, objects: manifest.length, bytes, vanished }));
+console.log(JSON.stringify({ status: "ok", bucket, objects: manifest.length, bytes, vanished, referenced: referenced.size, fetchedDirectly: direct.length }));

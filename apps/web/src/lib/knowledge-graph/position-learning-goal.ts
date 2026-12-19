@@ -69,6 +69,9 @@ export type PositionLearningGoalInput = {
   // intake answers. Subjects are named only here: an answer such as "Math or
   // science coursework" says what the course is for, not what to learn.
   learnerGoal?: string;
+  // The intake answer about what to achieve first, as answered (not read
+  // back out of `query`, where other answers and truncation can blur it).
+  intakeTarget?: string;
 };
 
 export type PositionLearningGoalResult = {
@@ -175,13 +178,6 @@ async function resolveGoalScopedResult(
       selection.targetConceptIds,
     ),
   };
-}
-
-/** The "target" answer intakeGoal appends to the learner's goal ("<goal>.
- * purpose: …. target: …"), if any. */
-function intakeTarget(query: string): string | null {
-  const match = query.match(/(?:^|\.\s)target:\s*([\s\S]*?)(?=\.\s(?:purpose|target):|$)/);
-  return match?.[1]?.trim() || null;
 }
 
 function seedGoalScopedResult(
@@ -354,7 +350,7 @@ export async function positionLearningGoal(
     // A topic named in the learner's goal; else in the answer about what to
     // achieve first. Purpose and background answers name what the learner
     // already knows or why, never where to start.
-    const target = intakeTarget(input.query);
+    const target = input.intakeTarget?.trim();
     const anchor = findExactNamedGoalAnchor(subjectQuery, namedAnchorGraphIds)
       ?? (target ? findExactNamedGoalAnchor(target, namedAnchorGraphIds) : null);
     if (anchor) {

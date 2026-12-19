@@ -7,7 +7,8 @@
 #   scripts/backup-verify.sh <run-id> <age-identity-file>
 #
 # PRIMORIA_BACKUP_KEEP_DIR=<dir outside the repository> keeps the decrypted
-# backup there (to put media back into the bucket, say).
+# backup there (to put media back into the bucket, say). Either way the
+# directory is refused inside the checkout before anything is downloaded.
 set -euo pipefail
 umask 077
 
@@ -22,14 +23,19 @@ failed() {
 [[ "$RUN_ID" =~ ^[0-9]+$ ]] || failed run_id_not_numeric
 [[ -r "$IDENTITY" ]] || failed identity_unreadable
 
+REPO_REAL="$(cd "$REPO_DIR" && pwd -P)"
+inside_repository() { case "$1/" in "$REPO_REAL"/*) return 0 ;; esac; return 1; }
 KEEP="${PRIMORIA_BACKUP_KEEP_DIR:-}"
 if [[ -n "$KEEP" ]]; then
   mkdir -p "$KEEP"
   WORK="$(cd "$KEEP" && pwd -P)"
-  case "$WORK/" in "$(cd "$REPO_DIR" && pwd -P)"/*) failed keep_dir_inside_repository ;; esac
+  if inside_repository "$WORK"; then failed keep_dir_inside_repository; fi
 else
-  WORK="$(mktemp -d)"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/primoria-verify.XXXXXX")"
   trap 'rm -rf "$WORK"' EXIT
+  WORK="$(cd "$WORK" && pwd -P)"
+  # TMPDIR may point into the checkout.
+  if inside_repository "$WORK"; then failed temp_dir_inside_repository; fi
 fi
 
 (cd "$REPO_DIR" && gh run download "$RUN_ID" -n "primoria-backup-$RUN_ID" -D "$WORK/artifact")
@@ -63,4 +69,17 @@ if (bad) throw new Error(`${bad} media objects do not match the manifest`);
 console.log(JSON.stringify({ dump: "checksum ok", media: objects.length }));
 NODE
 
-PRIMORIA_RESTORE_DUMP="${dumps[0]}" "$REPO_DIR/scripts/pg-restore-drill.sh"
+PRIMORIA_RESTORE_DUMP="${dumps[0]}" PRIMORIA_RESTORE_MEDIA_PATHS="$WORK/media-referenced.json" \
+  "$REPO_DIR/scripts/pg-restore-drill.sh"
+
+# Every object the restored media rows point to is in the copied bucket.
+node - "$WORK/media" "$WORK/media-referenced.json" <<'NODE'
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const [media, file] = process.argv.slice(2);
+const copied = new Set(JSON.parse(readFileSync(join(media, "manifest.json"), "utf8")).objects.map((object) => object.path));
+const referenced = JSON.parse(readFileSync(file, "utf8"));
+const missing = referenced.filter((object) => !copied.has(object.path)).length;
+if (missing) throw new Error(`${missing} of ${referenced.length} media objects the dump points to are not in the backup`);
+console.log(JSON.stringify({ media: "covers the dump", referenced: referenced.length }));
+NODE

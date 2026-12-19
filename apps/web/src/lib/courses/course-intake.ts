@@ -58,6 +58,15 @@ export function intakeGoal(query: string, questions: IntakeQuestion[], answers: 
   return [query, ...targets].join(". ").slice(0, 300);
 }
 
+/** The answer to "what would you like to achieve first", whole, if asked. */
+export function intakeTargetAnswer(questions: IntakeQuestion[], answers: IntakeAnswers | null): string | null {
+  const question = questions.find((q) => q.id === "target");
+  const answer = question && answers?.[question.id];
+  if (!question || !answer) return null;
+  const option = question.options[answer.option];
+  return option === undefined ? null : `${option}${answer.detail ? `; ${answer.detail}` : ""}`;
+}
+
 export function fallbackIntakeQuestions(language: "en" | "zh"): IntakeQuestion[] {
   return language === "en" ? [
     { id: "background", question: "What experience do you have with this subject?", options: ["I am starting from scratch", "I know a few basics", "I have studied related subjects", "I am comfortable with the fundamentals"] },

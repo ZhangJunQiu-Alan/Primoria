@@ -14,7 +14,8 @@ if [[ -f "$ENV_FILE" ]]; then
 fi
 
 # PRIMORIA_RESTORE_DUMP=<file> restores a local dump instead of the latest
-# remote one.
+# remote one. PRIMORIA_RESTORE_MEDIA_PATHS=<file> receives the Storage objects
+# the restored media rows point to, as a JSON array of {path, size}.
 LOCAL_DUMP="${PRIMORIA_RESTORE_DUMP:-}"
 if [[ -z "$LOCAL_DUMP" ]]; then
   : "${COS_ENDPOINT_URL:?COS_ENDPOINT_URL is required}"
@@ -26,7 +27,15 @@ fi
 
 COS_PREFIX="${COS_PREFIX:-primoria/postgres}"
 AWS_CLI_IMAGE="${PRIMORIA_AWS_CLI_IMAGE:-amazon/aws-cli:2.27.49}"
-WORK_DIR="$(mktemp -d)"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/primoria-restore.XXXXXX")"
+# The dump is copied here: never under the public checkout (a TMPDIR inside it).
+case "$(cd "$WORK_DIR" && pwd -P)/" in
+  "$(cd "$REPO_DIR" && pwd -P)"/*)
+    rm -rf "$WORK_DIR"
+    echo '{"status":"failed","reason":"temp_dir_inside_repository"}' >&2
+    exit 1
+    ;;
+esac
 CONTAINER="primoria-restore-drill-$$"
 VOLUME="$CONTAINER-data"
 PASSWORD="restore-drill-$RANDOM-$RANDOM"
@@ -125,5 +134,14 @@ docker exec -e PGPASSWORD="$PASSWORD" "$CONTAINER" psql -U postgres -d primoria_
     select id, owner_id, status from agent_runtime.runs order by created_at desc limit 1;
   " >/dev/null
 
-printf '{"status":"ok","backup":"%s","tablesChecked":%d,"relationsChecked":2,"durationSeconds":%d,"rtoHours":4}\n' \
-  "$KEY" "$(( ${#PUBLIC_TABLES[@]} + ${#AGENT_TABLES[@]} ))" "$(( $(date +%s) - STARTED_AT ))"
+MEDIA_REFERENCED="$(docker exec -e PGPASSWORD="$PASSWORD" "$CONTAINER" psql -U postgres -d primoria_restore \
+  -v ON_ERROR_STOP=1 -Atc "select count(*) from public.media_assets where storage_path is not null")"
+if [[ -n "${PRIMORIA_RESTORE_MEDIA_PATHS:-}" ]]; then
+  docker exec -e PGPASSWORD="$PASSWORD" "$CONTAINER" psql -U postgres -d primoria_restore -v ON_ERROR_STOP=1 -Atc "
+    select coalesce(json_agg(json_build_object('path', storage_path, 'size', byte_length) order by storage_path), '[]')
+    from public.media_assets where storage_path is not null
+  " >"$PRIMORIA_RESTORE_MEDIA_PATHS"
+fi
+
+printf '{"status":"ok","backup":"%s","tablesChecked":%d,"relationsChecked":2,"mediaReferenced":%d,"durationSeconds":%d,"rtoHours":4}\n' \
+  "$KEY" "$(( ${#PUBLIC_TABLES[@]} + ${#AGENT_TABLES[@]} ))" "$MEDIA_REFERENCED" "$(( $(date +%s) - STARTED_AT ))"

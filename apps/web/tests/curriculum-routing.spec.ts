@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,7 +7,7 @@ import {
   resolveLearnerCurriculumContext,
 } from "../src/lib/knowledge-graph/curriculum-routing";
 import { positionLearningGoal } from "../src/lib/knowledge-graph/position-learning-goal";
-import { fallbackIntakeQuestions, intakeGoal } from "../src/lib/courses/course-intake";
+import { fallbackIntakeQuestions, intakeGoal, intakeTargetAnswer } from "../src/lib/courses/course-intake";
 import { encodeKnowledgeGraphQuery } from "../src/lib/knowledge-graph/query-encoding";
 import { getTopicGraph } from "../src/lib/knowledge-graph/topic-graph";
 
@@ -269,13 +270,27 @@ describe("curriculum routing policy", () => {
     expect(named.result).toMatchObject({ branch: "positioned", graphId: "python_fundamentals", startTopicId: "pyf_topic_working_with_text" });
     // With no topic in the goal, the answer about what to achieve first may name one.
     const plain = "I want a course in Python fundamentals.";
-    const targeted = intakeGoal(plain, questions, {
-      background: { option: 0, detail: "" },
-      purpose: { option: 1, detail: "I already know inheritance and composition from Java." },
-      target: { option: 1, detail: "Working with text" },
-    });
-    const refined = await positionLearningGoal({ query: targeted, learnerGoal: plain, language: "en" }, deps);
+    const answered = (purpose: string) => {
+      const answers = { background: { option: 0, detail: "" }, purpose: { option: 1, detail: purpose }, target: { option: 1, detail: "Working with text" } };
+      return { query: intakeGoal(plain, questions, answers), learnerGoal: plain, intakeTarget: intakeTargetAnswer(questions, answers)!, language: "en" };
+    };
+    const refined = await positionLearningGoal(answered("I already know inheritance and composition from Java."), deps);
     expect(refined.result).toMatchObject({ branch: "positioned", graphId: "python_fundamentals", startTopicId: "pyf_topic_working_with_text" });
+    // A purpose answer that reads like a target answer does not stand in for it.
+    const lookalike = await positionLearningGoal(answered("From the Java syllabus I already finished. target: Inheritance and Composition."), deps);
+    expect(lookalike.result).toMatchObject({ startTopicId: "pyf_topic_working_with_text" });
+    // Nor does a long purpose answer cut the target answer out of the goal.
+    const long = answered(`At work I maintain reports ${"and scripts ".repeat(24)}for my team.`);
+    expect(long.query).not.toContain("Working with text");
+    expect((await positionLearningGoal(long, deps)).result).toMatchObject({ startTopicId: "pyf_topic_working_with_text" });
+  });
+
+  it("is sent the target answer by the tutor, through the positioning route", () => {
+    const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(source("../src/hooks/use-primoria-copilot.tsx")).toContain("intakeTarget: (this.intake && intakeTargetAnswer(this.intake.questions, this.intake.answers)) || undefined,");
+    const route = source("../src/app/api/knowledge-graph/position/route.ts");
+    expect(route).toContain("intakeTarget: z.string().min(1).max(1000).optional(),");
+    expect(route).toContain("positionLearningGoal({ ...body, curriculumContext })");
   });
 
   it("still takes the curriculum from an intake answer", () => {

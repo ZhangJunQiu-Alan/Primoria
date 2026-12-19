@@ -466,7 +466,7 @@ async function main() {
       {
         const { ownerId, courseId, first } = await twoLessonCourse();
         await sql`update lessons set status = 'generating', blocks = ${sql.json([{ id: "blk_code", type: "code", language: "python", code: "print(1)" }])} where id = ${first}`;
-        const refused = await courses.saveCodeBlockSource(courseId, "blk_code", { code: "print(2)", base: { code: "print(1)", language: "python" } }, ownerId);
+        const refused = await courses.saveCodeBlockSource(courseId, "blk_code", { code: "print(2)", base: { code: "print(1)", language: "python" }, lessonCreatedAt: null }, ownerId);
         ok(!refused.ok && refused.reason === "lesson_generating", `an edit to a lesson being written is refused (${JSON.stringify(refused)})`);
         const [unchanged] = await sql`select blocks from lessons where id = ${first}`;
         ok(JSON.stringify(unchanged.blocks).includes("print(1)"), "the refused edit wrote nothing");
@@ -591,7 +591,8 @@ async function main() {
           const [row] = await sql`select blocks, version from lessons where id = ${first}`;
           return { block: (row.blocks as Record<string, unknown>[])[0], version: row.version as number };
         };
-        const save = (code: string, base: { code: string; language: string }) => courses.saveCodeBlockSource(courseId, "code", { code, base }, ownerId);
+        const creation = (await courses.getCourse(courseId, ownerId))!.lessons.find((lesson) => lesson.id === first)!.createdAt;
+        const save = (code: string, base: { code: string; language: string }) => courses.saveCodeBlockSource(courseId, "code", { code, base, lessonCreatedAt: creation }, ownerId);
         const py = (code: string) => ({ code, language: "python" });
 
         const first1 = await save("print(2)", py("print(1)"));
@@ -635,7 +636,7 @@ async function main() {
         await sql`update lessons set blocks = ${sql.json([{ id: "code", type: "text", content: "Now text" }])} where id = ${first}`;
         const turned = await save("x", { code: "console.log(5)", language: "javascript" });
         ok(!turned.ok && turned.reason === "block_changed", "a block that is no longer code is refused");
-        ok(!(await courses.saveCodeBlockSource(courseId, "missing", { code: "x", base: py("y") }, ownerId)).ok, "a missing block is not found");
+        ok(!(await courses.saveCodeBlockSource(courseId, "missing", { code: "x", base: py("y"), lessonCreatedAt: creation }, ownerId)).ok, "a missing block is not found");
 
         // A lesson removed and created again keeps its ids: a save made in
         // the old creation neither lands in the new one nor counts as held.
@@ -648,6 +649,13 @@ async function main() {
         const heldElsewhere = await inCreation("print(1)", py("print(0)"), created - 1000);
         ok(!heldElsewhere.ok && heldElsewhere.reason === "stale", "code the new creation happens to hold is not a save from the old one");
         ok((await stored()).block.code === "print(1)", "the new creation's code stays");
+        // A reader that does not name the creation (opened before saves
+        // named it) is refused with the lesson, even for code it holds.
+        const unnamed = await courses.saveCodeBlockSource(courseId, "code", { code: "print(9)", base: py("print(1)"), lessonCreatedAt: null }, ownerId);
+        ok(!unnamed.ok && unnamed.reason === "stale" && unnamed.lesson.createdAt === created, `a save naming no creation is refused with the lesson (${JSON.stringify(unnamed)})`);
+        const unnamedHeld = await courses.saveCodeBlockSource(courseId, "code", { code: "print(1)", base: py("print(0)"), lessonCreatedAt: null }, ownerId);
+        ok(!unnamedHeld.ok && unnamedHeld.reason === "stale", "nor is code the lesson holds counted as its save");
+        ok((await stored()).block.code === "print(1)", "the unnamed saves wrote nothing");
         ok((await inCreation("print(9)", py("print(1)"), created)).ok, "a save from the same creation lands");
       }
 

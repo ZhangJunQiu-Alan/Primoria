@@ -159,19 +159,21 @@ export async function loadLatestCode(
     return;
   }
   for (const lesson of lessons) target.onSaved?.(lesson);
-  // Edited while the course was read (the editor is read-only then, but a
-  // change may still come through): those edits are kept, now against the
-  // latest version the reader holds.
-  const now = drafts.get(key);
-  if (now && (now.code !== draft.code || now.uncertain !== draft.uncertain)) {
-    patch(key, { loading: false, latest: true, error: { kind: "conflict" } });
-    return;
-  }
   // Dropped only for the same block of the same creation of its lesson.
   const [, , created] = JSON.parse(key) as [string, string, number | null];
   const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === target.blockId));
   const held = holder?.blocks?.find((block) => block.id === target.blockId);
-  if (held?.type === "code" && (created === null || holder?.createdAt === created)) set(key, undefined);
+  const current = held?.type === "code" && (created === null || holder?.createdAt === created);
+  // Edited while the course was read (the editor is read-only then, but a
+  // change may still come through): those edits are kept. The next "load the
+  // latest" drops them at once only if the reader now has the block as the
+  // server holds it; otherwise it reads the course again.
+  const now = drafts.get(key);
+  if (now && (now.code !== draft.code || now.uncertain !== draft.uncertain)) {
+    patch(key, { loading: false, latest: current, error: { kind: "conflict" } });
+    return;
+  }
+  if (current) set(key, undefined);
   else patch(key, { loading: false });
 }
 

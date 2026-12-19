@@ -245,53 +245,73 @@ describe("the reader when the lesson it was opened on is created again while ano
     ({ id: "l2", title: "Second", description: "", topicId: null, role: "new", progress: "not_started", sortKey: 2, estimatedMinutes: null, ...lesson });
   const twoLessons = (lessons: unknown[]) => ({ ...course({}), lessons }) as unknown as Course;
   const sJob = (id: string, status: LessonGenerationJobSummary["status"]) => ({ ...job(status), id, lessonId: "l2", stage: status === "completed" ? "completed" : "writing" });
+  // What the new job publishes, unlike anything shown before it.
+  const published = { ...quiz, id: "quiz-published", questions: [{ ...quiz.questions[0]!, id: "qp", question: "Choose the published answer" }] };
 
   for (const [how, progress, snapshotWhileRunning] of [
     ["A is unfinished and S came back planned", "not_started", "planned"],
     ["A is finished and the reader saw S removed", "completed", "missing"],
   ] as const) {
-    it(`shows S once its new job publishes it when ${how}`, async () => {
-      let phase: "running" | "writing" | "published" = "running";
-      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
-      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-        if (url.endsWith("/lesson-generation-jobs")) return json({ jobs: [sJob("job-2", phase === "published" ? "completed" : "running")] });
-        if (url === "/api/courses/c1") {
-          if (phase === "published") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generated", blocks: [quiz], version: 3, createdAt: 2 })]) });
-          if (phase === "writing") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 2 })]) });
-          return json({ course: twoLessons(snapshotWhileRunning === "planned"
-            ? [lessonA(progress), lessonS({ status: "planned", blocks: null, version: 1, createdAt: 2 })]
-            : [lessonA(progress)]) });
+    for (const preview of [true, false]) {
+      it(`shows S once its new job publishes it${preview ? " after a preview" : ", with no preview"}, when ${how}, then stops polling`, async () => {
+        let phase: "running" | "writing" | "published" = "running";
+        const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+        const fetchMock = vi.fn(async (url: string) => {
+          if (url.endsWith("/lesson-generation-jobs")) return json({ jobs: [sJob("job-2", phase === "published" ? "completed" : "running")] });
+          if (url === "/api/courses/c1") {
+            if (phase === "published") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generated", blocks: [published], version: 3, createdAt: 2 })]) });
+            if (phase === "writing") return json({ course: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 2 })]) });
+            return json({ course: twoLessons(snapshotWhileRunning === "planned"
+              ? [lessonA(progress), lessonS({ status: "planned", blocks: null, version: 1, createdAt: 2 })]
+              : [lessonA(progress)]) });
+          }
+          return json({});
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        roots.add(root);
+        await act(async () => root.render(createElement(
+          I18nProvider,
+          { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
+          createElement(CourseDetailClient, {
+            initialCourse: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 1 })]),
+            initialLessonId: "l2",
+            initialLessonJobs: [sJob("job-1", "running")],
+            copilotEnabled: false,
+          }),
+        )));
+        // The snapshot read while S was rebuilt shows A.
+        await waitFor(() => expect(container.textContent).toMatch(/Lesson 1 of [12]/));
+        if (preview) {
+          // S's preview is shown as its new job writes it.
+          phase = "writing";
+          await waitFor(() => {
+            expect(container.textContent).toContain("Lesson 2 of 2");
+            expect((container.querySelector(".lesson-next") as HTMLButtonElement | null)?.disabled).toBe(true);
+          }, 10_000);
+        } else {
+          // S stays planned or missing until the job reports it complete.
+          await act(async () => new Promise((resolve) => setTimeout(resolve, 3_000)));
+          expect(container.textContent).toMatch(/Lesson 1 of [12]/);
         }
-        return json({});
-      }));
-      const container = document.createElement("div");
-      document.body.appendChild(container);
-      const root = createRoot(container);
-      roots.add(root);
-      await act(async () => root.render(createElement(
-        I18nProvider,
-        { initialLanguage: "en", initialDictionary: getDictionary("en") } as never,
-        createElement(CourseDetailClient, {
-          initialCourse: twoLessons([lessonA(progress), lessonS({ status: "generating", blocks: [quiz], version: 2, createdAt: 1 })]),
-          initialLessonId: "l2",
-          initialLessonJobs: [sJob("job-1", "running")],
-          copilotEnabled: false,
-        }),
-      )));
-      // The snapshot read while S was rebuilt shows A.
-      await waitFor(() => expect(container.textContent).toMatch(/Lesson 1 of [12]/));
-      // S's preview is shown as its new job writes it.
-      phase = "writing";
-      await waitFor(() => {
-        expect(container.textContent).toContain("Lesson 2 of 2");
-        expect((container.querySelector(".lesson-next") as HTMLButtonElement | null)?.disabled).toBe(true);
-      }, 10_000);
-      phase = "published";
-      await waitFor(() => {
-        expect(container.textContent).toContain("Lesson 2 of 2");
-        expect(container.querySelector(".lesson-next")).not.toBeNull();
-      }, 10_000);
-    }, 25_000);
+        expect(container.textContent).not.toContain("Choose the published answer");
+        phase = "published";
+        await waitFor(() => {
+          expect(container.textContent).toContain("Lesson 2 of 2");
+          expect(container.textContent).toContain("Choose the published answer");
+          expect((container.querySelector(".lesson-next") as HTMLButtonElement | null)?.disabled).toBe(false);
+        }, 10_000);
+        // Reconciled: neither the course nor its jobs are read any more (the
+        // recommendation poll runs whatever the lesson does).
+        const lessonReads = () => fetchMock.mock.calls.filter(([url]) => url === "/api/courses/c1" || url.endsWith("/lesson-generation-jobs")).length;
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 1_000)));
+        const settled = lessonReads();
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 5_500)));
+        expect(lessonReads()).toBe(settled);
+      }, 35_000);
+    }
   }
 });
 

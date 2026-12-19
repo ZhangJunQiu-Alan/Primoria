@@ -565,7 +565,10 @@ transactions, three connections), checks the dump lists the tables' data,
 restores it with `pg-restore-drill.sh` on the runner (both ledgers, the current
 migrations twice, the critical tables), and copies the `lesson-media` bucket with `scripts/backup-media.mjs` (every
 object once, with a manifest of sizes and SHA-256 sums; two listings are
-merged, as uploads meanwhile shift its pages, and its failures name no object). The two are put in one tar
+merged, as uploads meanwhile shift its pages, and every object the restored
+media rows point to must be in the copy, fetched directly when the listings
+missed it, or the backup fails; its failures name no object). The two are put
+in one tar (whose diagnostics stay on the runner)
 encrypted with [age](https://age-encryption.org) and kept as a 90-day
 artifact: artifacts of a public repository can be downloaded by any signed-in
 GitHub user, so only the age recipient (public key) is on GitHub; the
@@ -580,9 +583,11 @@ scripts/backup-verify.sh <run-id> <age-identity-file>
 ```
 
 It downloads the run's artifact, decrypts it in a private temporary directory
-outside the checkout (removed when it ends), checks the dump's checksum and
-every media object against the manifest, and restores the dump with
-`pg-restore-drill.sh`. `PRIMORIA_BACKUP_KEEP_DIR=<dir outside the repository>`
+outside the checkout (removed when it ends; a `TMPDIR` inside the checkout is
+refused before anything is downloaded, by the drill too), checks the dump's
+checksum and every media object against the manifest, restores the dump with
+`pg-restore-drill.sh` and checks that the media covers every object its rows
+point to. `PRIMORIA_BACKUP_KEEP_DIR=<dir outside the repository>`
 keeps the decrypted backup there instead; its `media/objects/…` go back to the
 bucket under the same paths. Decrypted backups never belong in the checkout
 (`.gitignore` refuses the usual names). GitHub disables scheduled workflows in a public

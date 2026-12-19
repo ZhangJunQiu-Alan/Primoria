@@ -53,7 +53,7 @@ import { getTutorToolDisplay, getTutorToolIndicatorClass } from "@/lib/ai/tutor-
 import { learningGoalProgressCopy } from "@/lib/ai/learning-goal-progress";
 import { CourseIntakeForm } from "@/components/tutor/course-intake-form";
 import { CourseInlineMarkdown, CourseMarkdown } from "@/components/course/course-markdown";
-import type { CourseIntakeView } from "@/lib/courses/course-intake";
+import { intakeTargetAnswer, type CourseIntakeView } from "@/lib/courses/course-intake";
 
 const WriteTodosParams = z.object({
   todos: z.array(
@@ -567,7 +567,13 @@ class LearningGoalTask {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query: this.intake?.goal ?? this.query, learnerGoal: this.query, graphId: this.graphId, language: this.intake?.language ?? detectKgLanguage(this.query) }),
+          body: JSON.stringify({
+            query: this.intake?.goal ?? this.query,
+            learnerGoal: this.query,
+            intakeTarget: (this.intake && intakeTargetAnswer(this.intake.questions, this.intake.answers)) || undefined,
+            graphId: this.graphId,
+            language: this.intake?.language ?? detectKgLanguage(this.query),
+          }),
         },
         LEARNING_GOAL_POSITION_TIMEOUT_MS,
       );

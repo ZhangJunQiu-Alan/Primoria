@@ -59,7 +59,7 @@ async function applyPatch(courseId: string, blockId: string, body: z.infer<typeo
   const result = body.type === "code"
     // As Postgres can store it (a refusal of the write would be a server
     // error the editor retries before every later save).
-    ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) }, lessonCreatedAt: body.lessonCreatedAt }, ownerId)
+    ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) }, lessonCreatedAt: body.lessonCreatedAt ?? null }, ownerId)
     : await saveMindMapRoot(courseId, blockId, { root: storableJson(body.root) as MindMapNode, base: body.base }, ownerId);
   // The block and its lesson as stored: the reader keeps whichever copy of a
   // lesson is newer, so a late answer cannot undo a later change. A lesson

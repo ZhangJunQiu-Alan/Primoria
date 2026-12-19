@@ -16,6 +16,7 @@ on:
       - .github/workflows/backup.yml
       - scripts/backup-media.mjs
       - scripts/pg-backup.sh
+      - scripts/pg-restore-drill.sh
 
 permissions:
   contents: read
@@ -69,20 +70,31 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Every week's backup is restored into a disposable pgvector 17 container
       # on the runner and brought forward by the current migrations, twice.
+      # Its media rows name the objects the bucket copy must hold (a runner
+      # file, neither archived nor printed).
       - name: Restore the dump
         env:
           PRIMORIA_BACKUP_ENV_FILE: /dev/null
+          PRIMORIA_RESTORE_MEDIA_PATHS: ${{ runner.temp }}/media-referenced.json
         run: |
           dumps=("$RUNNER_TEMP"/backup/db/primoria-*.dump)
           test "${#dumps[@]}" -eq 1
           PRIMORIA_RESTORE_DUMP="${dumps[0]}" bash scripts/pg-restore-drill.sh
       - name: Copy the media bucket
+        env:
+          PRIMORIA_MEDIA_REFERENCED: ${{ runner.temp }}/media-referenced.json
         run: node scripts/backup-media.mjs "$RUNNER_TEMP/backup/media"
+      # tar names the files it cannot read: its diagnostics stay on the runner.
       - name: Encrypt
         run: |
           stamp=$(date -u +%Y%m%d-%H%M%S)
           mkdir -p "$RUNNER_TEMP/out"
-          tar -C "$RUNNER_TEMP/backup" -cf - db media | age -r "$BACKUP_AGE_RECIPIENT" -o "$RUNNER_TEMP/out/primoria-backup-$stamp.tar.age"
+          if ! tar -C "$RUNNER_TEMP/backup" -cf - db media 2>"$RUNNER_TEMP/backup-tar.stderr" \
+              | age -r "$BACKUP_AGE_RECIPIENT" -o "$RUNNER_TEMP/out/primoria-backup-$stamp.tar.age"; then
+            rm -f "$RUNNER_TEMP"/out/*.tar.age
+            echo "::error::Backup archive creation or encryption failed"
+            exit 1
+          fi
           rm -rf "$RUNNER_TEMP/backup"
           ls -l "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v7

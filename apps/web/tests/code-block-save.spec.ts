@@ -493,6 +493,32 @@ describe("saving a code block", () => {
     expect(editor.value).toBe("print(3)");
   });
 
+  it("reads the course again before dropping edits made while a read without the block came in", async () => {
+    server.block = { ...server.block, code: "print(3)" };
+    server.version += 1;
+    await type("print(2)");
+    fetchMock.mockImplementationOnce(async () => new Response("", { status: 409 }));
+    await save();
+    // The lesson is gone from the course read (folder sync removed it).
+    let answer!: () => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      answer = () => resolve(new Response(JSON.stringify({ course: { ...snapshot(), lessons: [] } }), { status: 200 }));
+    }));
+    await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
+    await type("print(2) # more");
+    await act(async () => { answer(); await tick(); });
+    await act(async () => { await tick(); });
+    expect(editor.value).toBe("print(2) # more");
+    const reads = () => fetchMock.mock.calls.filter(([url, init]) => url === `/api/courses/${courseId}` && !(init as RequestInit | undefined)?.method).length;
+    const before = reads();
+    // Not dropped on the strength of a read that did not have the block.
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ course: { ...snapshot(), lessons: [] } }), { status: 200 }));
+    await loadLatest();
+    expect(reads()).toBe(before + 1);
+    expect(editor.value).toBe("print(2) # more");
+    expect(leavePage()).toBe(true);
+  });
+
   it("keeps the draft when the latest version cannot be read", async () => {
     server.block = { ...server.block, code: "print(3)" };
     server.version += 1;
