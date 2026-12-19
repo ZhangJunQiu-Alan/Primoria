@@ -160,13 +160,42 @@ function compact(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\p{S}\s_]+/gu, "");
 }
 
+// Words, with a run of Han characters kept apart from Latin letters it is
+// written against ("学习Node.js" gives 学习, node, js).
+function words(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? [];
+}
+
+// Whether the query names `name`. A name in Han script, written without
+// spaces, is found inside the text; any other is matched as whole words (its
+// words in a row, or run together, possibly as a plural), so "examines" does
+// not name "Amines".
+function namesIn(query: string) {
+  const compactQuery = compact(query);
+  const queryWords = words(query);
+  return (name: string) => {
+    if (/\p{Script=Han}/u.test(name)) return compactQuery.includes(compact(name));
+    const wanted = compact(name);
+    if (!wanted) return false;
+    for (let start = 0; start < queryWords.length; start += 1) {
+      let joined = "";
+      for (let end = start; end < queryWords.length; end += 1) {
+        joined += queryWords[end];
+        if (joined === wanted || joined === `${wanted}s` || joined === `${wanted}es`) return true;
+        if (!wanted.startsWith(joined)) break;
+      }
+    }
+    return false;
+  };
+}
+
 function isDistinctiveName(value: string, allowShort: boolean) {
   if (allowShort) return value.length >= 1;
   return /\p{Script=Han}/u.test(value) ? value.length >= 2 : value.length >= 4;
 }
 
 export function findExactNamedGoalAnchor(query: string, graphIds: readonly string[]): ExactNamedGoalAnchor | null {
-  const normalizedQuery = compact(query);
+  const named = namesIn(query);
   const matches: Array<ExactNamedGoalAnchor & { length: number }> = [];
   const prefersConcept = /\bin depth\b|深入理解/iu.test(query);
   const prefersTopic = !prefersConcept && (
@@ -176,15 +205,12 @@ export function findExactNamedGoalAnchor(query: string, graphIds: readonly strin
   for (const graphId of graphIds) {
     for (const topic of getTopicGraph(graphId).topics) {
       for (const concept of topic.conceptIds) {
-        const names = new Set([
-          compact(resolveKgDisplayName(concept, "en")),
-          compact(resolveKgDisplayName(concept, "zh")),
-        ]);
+        const names = new Set([resolveKgDisplayName(concept, "en"), resolveKgDisplayName(concept, "zh")]);
         const length = Math.max(
           0,
           ...[...names]
-            .filter((name) => isDistinctiveName(name, false) && normalizedQuery.includes(name))
-            .map((name) => name.length),
+            .filter((name) => isDistinctiveName(compact(name), false) && named(name))
+            .map((name) => compact(name).length),
         );
         if (length > 0) {
           matches.push({ kind: "concept", graphId, topicId: topic.topicId, conceptId: concept.conceptId, length });
@@ -192,15 +218,15 @@ export function findExactNamedGoalAnchor(query: string, graphIds: readonly strin
       }
 
       const names = new Set([
-        compact(resolveKgDisplayName(topic, "en")),
-        compact(resolveKgDisplayName(topic, "zh")),
-        ...(TOPIC_NAME_ALIASES[graphId]?.[topic.topicId] ?? []).map(compact),
+        resolveKgDisplayName(topic, "en"),
+        resolveKgDisplayName(topic, "zh"),
+        ...(TOPIC_NAME_ALIASES[graphId]?.[topic.topicId] ?? []),
       ]);
       const length = Math.max(
         0,
         ...[...names]
-          .filter((name) => isDistinctiveName(name, prefersTopic) && normalizedQuery.includes(name))
-          .map((name) => name.length),
+          .filter((name) => isDistinctiveName(compact(name), prefersTopic) && named(name))
+          .map((name) => compact(name).length),
       );
       if (length > 0) matches.push({ kind: "topic", graphId, topicId: topic.topicId, length });
     }

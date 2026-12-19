@@ -27,13 +27,14 @@ fi
 
 COS_PREFIX="${COS_PREFIX:-primoria/postgres}"
 AWS_CLI_IMAGE="${PRIMORIA_AWS_CLI_IMAGE:-amazon/aws-cli:2.27.49}"
-# Inside the checkout: the directory is the checkout or below it. -ef compares
-# the directories themselves, so neither a symlink nor another capitalization
-# of the path (a case-insensitive macOS volume) gets past it.
+# Inside a checkout: the directory is this checkout or below it, or below any
+# Git working tree (another worktree of this public repository, say). -ef
+# compares the directories themselves, so neither a symlink nor another
+# capitalization of the path (a case-insensitive macOS volume) gets past it.
 inside_repository() {
   local dir="$1"
   while :; do
-    if [[ "$dir" -ef "$REPO_DIR" ]]; then return 0; fi
+    if [[ "$dir" -ef "$REPO_DIR" || -e "$dir/.git" ]]; then return 0; fi
     if [[ "$dir" == / || "$dir" == . ]]; then return 1; fi
     dir="$(dirname "$dir")"
   done

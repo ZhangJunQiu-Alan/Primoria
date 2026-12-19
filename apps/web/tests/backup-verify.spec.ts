@@ -16,6 +16,22 @@ const MARKER = "PRIVATE_MARKER";
 const swapped = repo.replace(/[^/]+$/, (name) => [...name].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join(""));
 const caseAlias = swapped !== repo && existsSync(swapped) ? swapped : null;
 const aliased = (path: string) => join(caseAlias!, relative(repo, path));
+
+// A repository of its own with a linked worktree, outside this checkout.
+function linkedWorktrees() {
+  const root = scratch();
+  const git = (...args: string[]) => {
+    const env = { ...process.env };
+    for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[name];
+    const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", env });
+    expect(result.status, result.stderr).toBe(0);
+  };
+  git("init", "-q", join(root, "main"));
+  git("-C", join(root, "main"), "commit", "-q", "--allow-empty", "-m", "start");
+  git("-C", join(root, "main"), "worktree", "add", "-q", "-b", "linked", join(root, "linked"));
+  for (const tree of ["main", "linked"]) mkdirSync(join(root, tree, "scratch"));
+  return { main: join(root, "main", "scratch"), linked: join(root, "linked", "scratch") };
+}
 const roots: string[] = [];
 
 afterEach(() => {
@@ -127,6 +143,25 @@ describe("the backup verifier", () => {
     expect(viaKeep.calls).toBe("");
   });
 
+  it("refuses a directory inside any Git working tree, a linked worktree too", () => {
+    const trees = linkedWorktrees();
+    for (const tree of [trees.main, trees.linked]) {
+      const viaTmp = verify({ TMPDIR: tree });
+      expect(JSON.parse(viaTmp.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
+      const viaKeep = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(tree, "keep") });
+      expect(JSON.parse(viaKeep.stderr.trim())).toEqual({ status: "failed", reason: "keep_dir_inside_repository" });
+      expect(viaTmp.calls + viaKeep.calls).toBe("");
+      expect(readdirSync(tree)).toEqual(["keep"]);
+    }
+  });
+
+  it("refuses a temporary directory inside the checkout before downloading, a kept directory or not", () => {
+    const result = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(scratch(), "keep"), TMPDIR: scratch(repo) });
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });
+    expect(result.calls).toBe("");
+  });
+
   it("refuses a kept directory inside the checkout before downloading anything", () => {
     const result = verify({ PRIMORIA_BACKUP_KEEP_DIR: join(scratch(repo), "keep") });
     expect(result.status).toBe(1);
@@ -136,10 +171,14 @@ describe("the backup verifier", () => {
 });
 
 describe("the restore drill", () => {
-  for (const [how, spelled] of [["", (path: string) => path], [" under another capitalization", aliased]] as const) {
-    it.skipIf(how && !caseAlias)(`refuses a temporary directory inside the checkout${how} before copying the dump`, () => {
+  for (const [how, place] of [
+    ["", () => scratch(repo)],
+    [" under another capitalization", () => aliased(scratch(repo))],
+    [" (a linked worktree)", () => linkedWorktrees().linked],
+  ] as const) {
+    it.skipIf(how === " under another capitalization" && !caseAlias)(`refuses a temporary directory inside the checkout${how} before copying the dump`, () => {
       const root = scratch();
-      const inside = scratch(repo);
+      const inside = place();
       const log = join(root, "calls.log");
       writeFileSync(log, "");
       mkdirSync(join(root, "bin"));
@@ -147,7 +186,7 @@ describe("the restore drill", () => {
       writeFileSync(join(root, "primoria-test.dump"), "dump bytes");
       const result = spawnSync("bash", [join(repo, "scripts/pg-restore-drill.sh")], {
         encoding: "utf8",
-        env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, TMPDIR: spelled(inside), PRIMORIA_BACKUP_ENV_FILE: "/dev/null", PRIMORIA_RESTORE_DUMP: join(root, "primoria-test.dump") },
+        env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, STUB_LOG: log, TMPDIR: inside, PRIMORIA_BACKUP_ENV_FILE: "/dev/null", PRIMORIA_RESTORE_DUMP: join(root, "primoria-test.dump") },
       });
       expect(result.status).toBe(1);
       expect(JSON.parse(result.stderr.trim())).toEqual({ status: "failed", reason: "temp_dir_inside_repository" });

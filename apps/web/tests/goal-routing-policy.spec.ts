@@ -83,6 +83,16 @@ describe("deterministic learning-goal policy", () => {
     expect(classifyDeterministicGoal("我想要学习大模型架构和在AI应用中的使用")).toMatchObject({ kind: "out_of_library" });
   });
 
+  it("finds a Latin-script name only as whole words", () => {
+    // "examines" holds "amines"; "chemistry" holds no topic.
+    expect(findExactNamedGoalAnchor("I want a chemistry course that examines everyday reactions.", ["a_level_chemistry"])).toBeNull();
+    // Run together, as a plural, or written against Chinese, it is still named.
+    expect(findExactNamedGoalAnchor("In the Mainland China senior high school biology curriculum, focus on cell chemistry and membranes", ["senior_secondary_biology"]))
+      .toMatchObject({ topicId: "cn_sh_bio_topic_cell_chemistry_membrane" });
+    expect(findExactNamedGoalAnchor("在Web 应用开发中，我想深入理解Node.js", ["web_applications"])).toMatchObject({ conceptId: "web_node" });
+    expect(findExactNamedGoalAnchor("在Web 应用开发中，我想深入理解NodeJS", ["web_applications"])).toMatchObject({ conceptId: "web_node" });
+  });
+
   it("finds an exact bilingual topic or concept inside an explicit graph", () => {
     expect(findExactNamedGoalAnchor(
       "Study Biodiversity Sampling and Conservation in Cambridge International A-Level Biology",

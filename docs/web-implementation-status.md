@@ -55,7 +55,8 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   keeps it, and the editor is read-only meanwhile, with any change that comes
   through kept and the course read again before it is dropped; a read
   overtaken by a newer snapshot that removed or recreated the lesson leaves the
-  draft for recovery, as the reader no longer shows its block), and a mind
+  draft for recovery, whether or not React has rendered that snapshot: the
+  reader hands the draft store its course as it takes each update in), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -359,7 +360,9 @@ which the Tutor sends as a field of its own (never parsed back out of the
 combined query, where a purpose answer could imitate it or a long one cut it
 off). When the curriculum has to be asked, each subject chip starts at the
 topic the goal or the target names in that subject, so picking one builds
-that topic, not the whole subject. A goal that matches nothing
+that topic, not the whole subject. A name in Latin script is matched as whole
+words (run together or as a plural too), so "examines" names no "Amines"; a
+name in Chinese is found inside the text. A goal that matches nothing
 gets the fallback message in the Tutor's language.
 
 ## Remaining hardening

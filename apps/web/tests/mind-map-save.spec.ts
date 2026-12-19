@@ -327,10 +327,12 @@ describe("the reader's copy of the course", () => {
     expect(renderer).toMatch(/<MindMapBlockRenderer block=\{block\} courseId=\{courseId\} onSaved=\{onLessonSaved\} \/>/);
     expect(renderer).toMatch(/<CodeBlockRunner block=\{block\} courseId=\{courseId\} lessonVersion=\{lessonVersion\} lessonCreatedAt=\{lessonCreatedAt\} onSaved=\{onLessonSaved\} \/>/);
     const detail = read("src/components/course/course-detail-client.tsx");
-    expect(detail).toMatch(/setCourse\(\(prev\) => applySavedLesson\(prev, lesson\)\)/);
-    // Every whole course the reader is given merges by version.
-    expect(detail.match(/setCourse\(/g)).toHaveLength(5);
-    expect(detail.match(/setCourse\(\(prev\) => mergeCourseSnapshot\(prev, next\)\)/g)).toHaveLength(4);
+    expect(detail).toMatch(/takeCourse\(\(prev\) => applySavedLesson\(prev, lesson\)\)/);
+    // Every whole course the reader is given merges by version (through
+    // takeCourse, the only way to its state).
+    expect(detail.match(/takeCourse\(\(prev\) =>/g)).toHaveLength(5);
+    expect(detail.match(/takeCourse\(\(prev\) => mergeCourseSnapshot\(prev, next\)\)/g)).toHaveLength(4);
+    expect(detail.match(/setCourseState\(/g)).toHaveLength(1);
     expect(detail).toMatch(/applySnapshot\(nextCourse\)/);
   });
 });

@@ -119,7 +119,11 @@ async function readReferenced(file) {
   for (const entry of parsed) {
     const size = entry?.size ?? null;
     if (typeof entry?.path !== "string" || !entry.path || (size !== null && !Number.isInteger(size))) throw new BackupError("referenced_unreadable");
-    referenced.set(entry.path, size);
+    // Rows sharing an object: a size one of them records holds, and two
+    // sizes for one object cannot both be met.
+    const previous = referenced.get(entry.path) ?? null;
+    if (previous !== null && size !== null && previous !== size) throw new BackupError("referenced_size_conflict");
+    referenced.set(entry.path, previous ?? size);
   }
   return referenced;
 }

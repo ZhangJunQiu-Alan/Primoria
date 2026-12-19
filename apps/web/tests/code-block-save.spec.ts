@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +29,7 @@ const { CodeBlockView: CodeBlockInCourse } = await import("@/components/course/c
 const CodeBlockView = (props: Parameters<typeof CodeBlockInCourse>[0]) =>
   createElement(ContentLanguageContext.Provider, { value: "zh" }, createElement(CodeBlockInCourse, props));
 const { CodeDraftRecovery } = await import("@/components/course/code-draft-recovery");
-const { codeDraftKey, discardCodeDraft, getCodeDraft } = await import("@/components/course/code-drafts");
+const { codeDraftKey, discardCodeDraft, getCodeDraft, readCodeDraftsFrom } = await import("@/components/course/code-drafts");
 const { applySavedLesson, mergeCourseSnapshot } = await import("@/lib/courses/reader-merge");
 
 type Block = { id: string; type: "code"; title: string; language: string; explanation: string; code: string; originalCode?: string };
@@ -37,6 +39,7 @@ const onSaved = vi.fn();
 const server = { block: opened as Block, version: 1, created: undefined as number | undefined };
 let root: Root | null = null;
 let container: HTMLDivElement;
+let closeReader: (() => void) | null = null;
 let run = 0;
 let courseId = "c0";
 
@@ -135,6 +138,8 @@ beforeEach(async () => {
   server.block = opened;
   server.version = 1;
   reader = snapshot();
+  // The reader hands its course, as it has taken it in, to the drafts.
+  closeReader = readCodeDraftsFrom(courseId, () => reader);
   // A save, or a read of the course (taking the latest version).
   fetchMock.mockReset().mockImplementation(async (_url: string, init?: RequestInit) =>
     init?.method === "PATCH" ? serve(bodyOf(init)) : new Response(JSON.stringify({ course: snapshot() }), { status: 200 }));
@@ -149,6 +154,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   server.created = undefined;
+  closeReader?.();
   await act(async () => root?.unmount());
   root = null;
   container.remove();
@@ -521,9 +527,11 @@ describe("saving a code block", () => {
     expect(leavePage()).toBe(true);
   });
 
-  for (const [how, newer] of [
-    ["removed the lesson", () => ({ ...snapshot(), version: 2, lessons: [] })],
-    ["created the lesson again", () => ({ ...snapshot(), version: 2, lessons: [{ ...snapshot().lessons[0], createdAt: 2000, version: 1, blocks: [{ ...opened, code: "print(9)" }] }] })],
+  for (const [how, newer, rendered] of [
+    ["removed the lesson", () => ({ ...snapshot(), version: 2, lessons: [] }), true],
+    ["created the lesson again", () => ({ ...snapshot(), version: 2, lessons: [{ ...snapshot().lessons[0], createdAt: 2000, version: 1, blocks: [{ ...opened, code: "print(9)" }] }] }), true],
+    ["removed the lesson, not yet rendered,", () => ({ ...snapshot(), version: 2, lessons: [] }), false],
+    ["created the lesson again, not yet rendered,", () => ({ ...snapshot(), version: 2, lessons: [{ ...snapshot().lessons[0], createdAt: 2000, version: 1, blocks: [{ ...opened, code: "print(9)" }] }] }), false],
   ] as const) {
     it(`keeps the draft for recovery when a newer snapshot ${how} before the latest version came in`, async () => {
       server.created = 1000;
@@ -542,12 +550,22 @@ describe("saving a code block", () => {
         answer = () => resolve(new Response(JSON.stringify({ course: stale }), { status: 200 }));
       }));
       await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.discard")!.click(); });
-      // Folder sync meanwhile: the reader takes in a newer snapshot.
-      await act(async () => {
-        reader = mergeCourseSnapshot(reader, newer() as unknown as Course);
-        draw();
-      });
-      await act(async () => { answer(); await tick(); });
+      // Folder sync meanwhile: the reader takes in a newer snapshot, which
+      // React may not have rendered when the read comes in.
+      if (rendered) {
+        await act(async () => {
+          reader = mergeCourseSnapshot(reader, newer() as unknown as Course);
+          draw();
+        });
+        await act(async () => { answer(); await tick(); });
+      } else {
+        await act(async () => {
+          reader = mergeCourseSnapshot(reader, newer() as unknown as Course);
+          answer();
+          await tick();
+          draw();
+        });
+      }
       await act(async () => { await tick(); });
       // The older read changes neither the reader nor the draft.
       expect(reader.lessons.map((lesson) => lesson.createdAt)).toEqual(newer().lessons.map((lesson) => lesson.createdAt));
@@ -558,6 +576,14 @@ describe("saving a code block", () => {
       discardCodeDraft(codeDraftKey(courseId, "code1", 1000));
     });
   }
+
+  it("is handed the reader's course as the reader takes each update in, before it renders it", () => {
+    const client = readFileSync(resolve(__dirname, "../src/components/course/course-detail-client.tsx"), "utf8");
+    expect(client).toContain("useEffect(() => readCodeDraftsFrom(course.id, () => courseRef.current), [course.id]);");
+    expect(client).toContain("courseRef.current = update(courseRef.current);\n    setCourseState(courseRef.current);");
+    // No update reaches the state around the reference.
+    expect(client.match(/setCourseState\(/g)).toHaveLength(1);
+  });
 
   it("keeps the draft when the latest version cannot be read", async () => {
     server.block = { ...server.block, code: "print(3)" };

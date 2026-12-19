@@ -1,6 +1,7 @@
 "use client";
 
 import { applySavedLesson, mergeCourseSnapshot } from "@/lib/courses/reader-merge";
+import { readCodeDraftsFrom } from "./code-drafts";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -481,7 +482,16 @@ export function CourseDetailClient({
 }) {
   const t = useT().course;
   const router = useRouter();
-  const [course, setCourse] = useState<Course>(initialCourse);
+  const [course, setCourseState] = useState<Course>(initialCourse);
+  // The course as taken in, ahead of React rendering it: every update goes
+  // through takeCourse, so "load the latest version" of a code draft sees a
+  // snapshot taken in but not shown yet (code-drafts.ts).
+  const courseRef = useRef(initialCourse);
+  const takeCourse = useCallback((update: (held: Course) => Course) => {
+    courseRef.current = update(courseRef.current);
+    setCourseState(courseRef.current);
+  }, []);
+  useEffect(() => readCodeDraftsFrom(course.id, () => courseRef.current), [course.id]);
   // The course is gone (its folder's last lecture was deleted, say): nothing
   // here is polled or shown any more.
   const [courseRemoved, setCourseRemoved] = useState(false);
@@ -609,7 +619,7 @@ export function CourseDetailClient({
         }
         if (!res.ok) return;
         const { course: next } = (await res.json()) as { course?: Course };
-        if (!cancelled && next) setCourse((prev) => mergeCourseSnapshot(prev, next));
+        if (!cancelled && next) takeCourse((prev) => mergeCourseSnapshot(prev, next));
       } catch {
         // Best-effort streaming; the next tick or the completion refetch recovers.
       }
@@ -621,7 +631,7 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, followingJob, courseRemoved]);
+  }, [course.id, followingJob, courseRemoved, takeCourse]);
 
   // The shown lesson out of step with its job once that job stops: published
   // but still shown as a preview, or shown as generating with no job running
@@ -647,7 +657,7 @@ export function CourseDetailClient({
         }
         if (!res.ok) return;
         const { course: next } = (await res.json()) as { course?: Course };
-        if (!cancelled && next) setCourse((prev) => mergeCourseSnapshot(prev, next));
+        if (!cancelled && next) takeCourse((prev) => mergeCourseSnapshot(prev, next));
       } catch {
         // The next tick recovers.
       }
@@ -659,7 +669,7 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, lessonOutOfStep, refreshLessonJobs]);
+  }, [course.id, lessonOutOfStep, refreshLessonJobs, takeCourse]);
 
   // After a recommendation is accepted (a lesson job was enqueued), refetch the
   // course (the new/next lesson now exists) and its lesson jobs, then remount the
@@ -673,7 +683,7 @@ export function CourseDetailClient({
       if (courseRes.status === 404) setCourseRemoved(true);
       if (courseRes.ok) {
         const { course: next } = (await courseRes.json()) as { course?: Course };
-        if (next) setCourse((prev) => mergeCourseSnapshot(prev, next));
+        if (next) takeCourse((prev) => mergeCourseSnapshot(prev, next));
       }
       if (jobsRes.ok) {
         const data = (await jobsRes.json()) as { jobs?: LessonGenerationJobSummary[] };
@@ -688,10 +698,10 @@ export function CourseDetailClient({
   // Copilot context and any remount read the new version, not the stale one.
   // Server answers can arrive out of order: each lesson keeps its newer copy.
   function applySaved(lesson: Lesson) {
-    setCourse((prev) => applySavedLesson(prev, lesson));
+    takeCourse((prev) => applySavedLesson(prev, lesson));
   }
   function applySnapshot(next: Course) {
-    setCourse((prev) => mergeCourseSnapshot(prev, next));
+    takeCourse((prev) => mergeCourseSnapshot(prev, next));
   }
 
   function selectBlock(block: CourseBlock) {

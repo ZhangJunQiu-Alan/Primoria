@@ -193,6 +193,29 @@ describe("the media backup", () => {
     }
   }, 60_000);
 
+  it("holds an object several rows point to at the size they record, and refuses two sizes", async () => {
+    const url = await serve(new Map([["a.png", image(1)]]));
+    const size = image(1).length;
+    for (const [rows, outcome] of [
+      [[size, size], "ok"],
+      [[size + 100, null], "SizeMismatch"],
+      [[null, size + 100], "SizeMismatch"],
+      [[null, size], "ok"],
+      [[size, size + 1], "referenced_size_conflict"],
+    ] as const) {
+      const result = await backup(url, 1000, rows.map((rowSize) => ({ path: "a.png", size: rowSize })));
+      if (outcome === "ok") {
+        expect(result.code, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({ status: "ok", objects: 1, referenced: 1 });
+      } else {
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.stderr.trim())).toMatchObject(outcome === "SizeMismatch"
+          ? { reason: "download_failed", error: "SizeMismatch" }
+          : { reason: "referenced_size_conflict" });
+      }
+    }
+  }, 60_000);
+
   it("fails when every listed object answers 404", async () => {
     const bucket: Bucket = new Map(Array.from({ length: 5 }, (_, n) => [`m${n}.png`, image(n)] as const));
     const result = await backup(await serve(bucket, { status: () => 404 }));

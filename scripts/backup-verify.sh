@@ -23,28 +23,31 @@ failed() {
 [[ "$RUN_ID" =~ ^[0-9]+$ ]] || failed run_id_not_numeric
 [[ -r "$IDENTITY" ]] || failed identity_unreadable
 
-# Inside the checkout: the directory is the checkout or below it. -ef compares
-# the directories themselves, so neither a symlink nor another capitalization
-# of the path (a case-insensitive macOS volume) gets past it.
+# Inside a checkout: the directory is this checkout or below it, or below any
+# Git working tree (another worktree of this public repository, say). -ef
+# compares the directories themselves, so neither a symlink nor another
+# capitalization of the path (a case-insensitive macOS volume) gets past it.
 inside_repository() {
   local dir="$1"
   while :; do
-    if [[ "$dir" -ef "$REPO_DIR" ]]; then return 0; fi
+    if [[ "$dir" -ef "$REPO_DIR" || -e "$dir/.git" ]]; then return 0; fi
     if [[ "$dir" == / || "$dir" == . ]]; then return 1; fi
     dir="$(dirname "$dir")"
   done
 }
+# The restore drill copies the dump under TMPDIR, kept directory or not: it is
+# refused here, before anything is downloaded.
+TMP_PARENT="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || failed temp_dir_unusable
+if inside_repository "$TMP_PARENT"; then failed temp_dir_inside_repository; fi
 KEEP="${PRIMORIA_BACKUP_KEEP_DIR:-}"
 if [[ -n "$KEEP" ]]; then
   mkdir -p "$KEEP"
   WORK="$(cd "$KEEP" && pwd -P)"
   if inside_repository "$WORK"; then failed keep_dir_inside_repository; fi
 else
-  WORK="$(mktemp -d "${TMPDIR:-/tmp}/primoria-verify.XXXXXX")"
+  WORK="$(mktemp -d "$TMP_PARENT/primoria-verify.XXXXXX")"
   trap 'rm -rf "$WORK"' EXIT
   WORK="$(cd "$WORK" && pwd -P)"
-  # TMPDIR may point into the checkout.
-  if inside_repository "$WORK"; then failed temp_dir_inside_repository; fi
 fi
 
 (cd "$REPO_DIR" && gh run download "$RUN_ID" -n "primoria-backup-$RUN_ID" -D "$WORK/artifact")
