@@ -13,6 +13,7 @@ import {
   waitPastLease,
 } from "./helpers/test-db";
 import { CURRENT_CHECKPOINT_VERSIONS } from "../src/lib/ai/course-generation/versions";
+import { CourseResourceNotFoundError } from "../src/lib/courses/errors";
 
 const NAME = "lesson-generation-store.db";
 
@@ -465,13 +466,8 @@ async function main() {
       {
         const { ownerId, courseId, first } = await twoLessonCourse();
         await sql`update lessons set status = 'generating', blocks = ${sql.json([{ id: "blk_code", type: "code", language: "python", code: "print(1)" }])} where id = ${first}`;
-        let conflict = "";
-        try {
-          await courses.saveCodeBlockSource(courseId, "blk_code", "print(2)", ownerId);
-        } catch (error) {
-          conflict = (error as { reason?: string }).reason ?? String(error);
-        }
-        ok(conflict === "lesson_generating", `an edit to a lesson being written is refused (${conflict})`);
+        const refused = await courses.saveCodeBlockSource(courseId, "blk_code", { code: "print(2)", base: { code: "print(1)", language: "python" } }, ownerId);
+        ok(!refused.ok && refused.reason === "lesson_generating", `an edit to a lesson being written is refused (${JSON.stringify(refused)})`);
         const [unchanged] = await sql`select blocks from lessons where id = ${first}`;
         ok(JSON.stringify(unchanged.blocks).includes("print(1)"), "the refused edit wrote nothing");
       }
@@ -515,9 +511,15 @@ async function main() {
         };
         const save = (root: unknown, base: unknown) => courses.saveMindMapRoot(courseId, "mm", { root: root as never, base }, ownerId);
 
+        const before = await stored();
         const savedA = await save(a, original);
         const afterA = await stored();
         ok(savedA.ok && savedA.block.title === "Map", "the save answers with the whole block");
+        ok(
+          savedA.ok && savedA.lesson.id === first && savedA.lesson.version === afterA.version && afterA.version === before.version + 1
+            && JSON.stringify(savedA.lesson.blocks) === JSON.stringify([afterA.block]),
+          `and with its lesson as stored, one version on (${savedA.ok ? savedA.lesson.version : "-"} of ${afterA.version})`,
+        );
         ok(
           afterA.block.title === "Map" && afterA.block.pedagogicalRole === "consolidate" && JSON.stringify(afterA.block.conceptIds) === '["c1"]'
             && JSON.stringify(afterA.block.root) === JSON.stringify(a),
@@ -531,12 +533,13 @@ async function main() {
         ok(JSON.stringify(afterB.block.root) === JSON.stringify(b), "the later map stays");
         const retry = await save(b, a);
         ok(retry.ok && (await stored()).version === afterB.version, "a retry of a save that landed succeeds and writes nothing");
+        ok(retry.ok && retry.lesson.version === afterB.version, "answering with the lesson as it stands");
         const reordered = { children: [{ topic: "B", id: "b" }, { topic: "A", id: "a" }].reverse(), topic: "Waves", id: "r" };
         const c = { ...b, topic: "Waves and tides" };
         ok((await save(c, reordered)).ok, "a base whose keys come in another order still matches");
         await sql`update lessons set blocks = ${sql.json([{ id: "mm", type: "text", content: "Now text" }])} where id = ${first}`;
         const turned = await save({ ...c, topic: "After" }, c);
-        ok(!turned.ok && turned.reason === "not_mind_map", `a block that is no longer a mind map is refused (${JSON.stringify(turned)})`);
+        ok(!turned.ok && turned.reason === "block_changed", `a block that is no longer a mind map is refused (${JSON.stringify(turned)})`);
         ok((await stored()).block.type === "text", "and stays as it is");
       }
 
@@ -563,7 +566,104 @@ async function main() {
         const kept = await blockNow();
         ok(kept.type === "mind_map" && JSON.stringify((kept as { root: unknown }).root) === JSON.stringify(learner), "the learner's branch stays");
         const updated = await courses.updateBlock(courseId, "mm2", explanation, ownerId, kept);
-        ok(updated?.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === "mm2")?.type === "text", "made from the map as it is now, it applies");
+        ok(updated.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === "mm2")?.type === "text", "made from the map as it is now, it applies");
+        // A block removed while the assistant wrote is not found (404), not a failure.
+        await sql`update lessons set blocks = ${sql.json([])} where id = ${first}`;
+        let missing = "";
+        try {
+          await courses.updateBlock(courseId, "mm2", explanation, ownerId, kept);
+        } catch (error) {
+          missing = error instanceof CourseResourceNotFoundError ? error.resource : String(error);
+        }
+        ok(missing === "block", `a block removed meanwhile is not found (${missing})`);
+      }
+
+      // A learner's code saves over the source and language their editor
+      // started from, in either order with the assistant's rewrite: a save
+      // arriving after a rewrite (or a later save) is refused and writes
+      // nothing; a rewrite made from code older than a save that landed is
+      // refused; a retry of a save that landed succeeds without writing.
+      {
+        const { ownerId, courseId, first } = await twoLessonCourse();
+        const block = { id: "code", type: "code", title: "Loop", language: "python", explanation: "Run it", code: "print(1)" };
+        await sql`update lessons set status = 'generated', blocks = ${sql.json([block])} where id = ${first}`;
+        const stored = async () => {
+          const [row] = await sql`select blocks, version from lessons where id = ${first}`;
+          return { block: (row.blocks as Record<string, unknown>[])[0], version: row.version as number };
+        };
+        const save = (code: string, base: { code: string; language: string }) => courses.saveCodeBlockSource(courseId, "code", { code, base }, ownerId);
+        const py = (code: string) => ({ code, language: "python" });
+
+        const first1 = await save("print(2)", py("print(1)"));
+        const after1 = await stored();
+        ok(first1.ok && after1.block.code === "print(2)" && after1.block.originalCode === "print(1)", "a save lands and keeps the original");
+        ok(first1.ok && first1.lesson.version === after1.version && first1.block.title === "Loop", "answering with the block and its lesson as stored");
+        const retry = await save("print(2)", py("print(1)"));
+        ok(retry.ok && (await stored()).version === after1.version, "a retry of a save that landed succeeds and writes nothing");
+        ok(!(await save("print(3)", py("print(1)"))).ok, "a save from older code is refused");
+        ok((await stored()).block.code === "print(2)", "the saved code stays");
+
+        // The assistant rewrites it in another language; a learner save made
+        // from the Python before arrives after.
+        const before = (await courses.getCourse(courseId, ownerId))!.lessons.flatMap((lesson) => lesson.blocks ?? []).find((entry) => entry.id === "code")!;
+        await courses.updateBlock(courseId, "code", { ...block, language: "javascript", code: "console.log(2)" } as never, ownerId, before);
+        const late = await save("print(4)", py("print(2)"));
+        ok(!late.ok && late.reason === "stale", `a learner save arriving after the rewrite is refused (${JSON.stringify(late)})`);
+        const rewritten = await stored();
+        ok(rewritten.block.language === "javascript" && rewritten.block.code === "console.log(2)", "the rewrite stays");
+        ok((await save("console.log(2)", py("console.log(2)"))).ok, "code already stored as given is a success whatever its base");
+        const sameSourceOtherLanguage = await save("console.log(3)", py("console.log(2)"));
+        ok(!sameSourceOtherLanguage.ok && sameSourceOtherLanguage.reason === "stale", "the same source in another language is not the base");
+
+        // The other order: the learner's save lands first, then the rewrite made from the code before it.
+        const read = (await courses.getCourse(courseId, ownerId))!.lessons.flatMap((lesson) => lesson.blocks ?? []).find((entry) => entry.id === "code")!;
+        ok((await save("console.log(5)", { code: "console.log(2)", language: "javascript" })).ok, "a learner save from the rewrite lands");
+        let conflict = "";
+        try {
+          await courses.updateBlock(courseId, "code", { ...block, code: "print('rewrite')" } as never, ownerId, read);
+        } catch (error) {
+          conflict = (error as { reason?: string }).reason ?? String(error);
+        }
+        ok(conflict === "block_changed", `a rewrite made from code older than the learner's save is refused (${conflict})`);
+        ok((await stored()).block.code === "console.log(5)", "the learner's code stays");
+        await sql`update lessons set blocks = ${sql.json([{ id: "code", type: "text", content: "Now text" }])} where id = ${first}`;
+        const turned = await save("x", { code: "console.log(5)", language: "javascript" });
+        ok(!turned.ok && turned.reason === "block_changed", "a block that is no longer code is refused");
+        ok(!(await courses.saveCodeBlockSource(courseId, "missing", { code: "x", base: py("y") }, ownerId)).ok, "a missing block is not found");
+      }
+
+      // Every write of a lesson's blocks or status raises its version, so the
+      // reader can tell the newer of two copies.
+      {
+        const { ownerId, courseId, first } = await twoLessonCourse();
+        const version = async () => ((await sql`select version from lessons where id = ${first}`)[0].version as number);
+        const steps: string[] = [];
+        let last = await version();
+        const expectRaised = async (step: string) => {
+          const now = await version();
+          if (!(now > last)) steps.push(`${step}: ${last} -> ${now}`);
+          last = now;
+        };
+        await store.enqueueLessonGenerationJob({ ownerId, courseId, lessonId: first });
+        await expectRaised("enqueue");
+        const fence = await claimFor(first, "ver_1");
+        ok((await store.publishPartialLessonBlocks(fence, { blocks: [{ id: "p1", type: "text", content: "prefix" }] as never })).ok, "a prefix is published");
+        await expectRaised("prefix");
+        await store.publishLessonAndCompleteJob(fence, { title: "A", blocks: [{ id: "t1", type: "text", content: "done" }] as never, estimatedMinutes: 5 });
+        await expectRaised("publish");
+        // A lesson whose job fails for good goes back to planned.
+        const { second } = { second: (await twoLessonCourse()).first };
+        const secondVersion = async () => ((await sql`select version from lessons where id = ${second}`)[0].version as number);
+        const fresh = await secondVersion();
+        const { ownerId: o2, courseId: c2 } = (await sql`select owner_id as "ownerId", course_id as "courseId" from lessons where id = ${second}`)[0] as { ownerId: string; courseId: string };
+        await store.enqueueLessonGenerationJob({ ownerId: o2, courseId: c2, lessonId: second });
+        const queued = await secondVersion();
+        const failing = await claimFor(second, "ver_2");
+        await store.failLessonGenerationJob(failing, { error: "boom", category: "writer", retryable: false });
+        const [reset] = await sql`select status, version from lessons where id = ${second}`;
+        if (!(queued > fresh)) steps.push(`enqueue: ${fresh} -> ${queued}`);
+        if (!(reset.status === "planned" && reset.version > queued)) steps.push(`fail: ${queued} -> ${reset.version} (${reset.status})`);
+        ok(steps.length === 0, `each write raises the version (${steps.join("; ")})`);
       }
 
       // Publication racing archive of the same course: both apply, no deadlock.

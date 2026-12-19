@@ -158,7 +158,7 @@ export async function reconcileFolderCourses(
   const plan = reconcileFolderLessons(anchors, graph);
   const now = new Date();
   for (const { id, topicId } of plan.reanchor) {
-    await db.update(lessons).set({ topicId, updatedAt: now }).where(and(eq(lessons.ownerId, ownerId), eq(lessons.id, id)));
+    await db.update(lessons).set({ topicId, version: sql`${lessons.version} + 1`, updatedAt: now }).where(and(eq(lessons.ownerId, ownerId), eq(lessons.id, id)));
   }
   if (plan.remove.length > 0) {
     // Their jobs and checkpoints go with them (cascade): a worker holding one
@@ -179,7 +179,7 @@ export async function reconcileFolderCourses(
     if (regrounded.length > 0) {
       await db
         .update(lessons)
-        .set({ blocks: null, updatedAt: now })
+        .set({ blocks: null, version: sql`${lessons.version} + 1`, updatedAt: now })
         .where(and(eq(lessons.ownerId, ownerId), inArray(lessons.id, regrounded), eq(lessons.status, "generating")));
     }
   }

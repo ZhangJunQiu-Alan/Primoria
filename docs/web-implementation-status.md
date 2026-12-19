@@ -42,21 +42,29 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   worksheet block renderers.
 - Natural-language course block rewrite, add, transform, remove, and move via
   owner-scoped Web APIs; selected text can narrow a rewrite. Code and mind-map
-  edits persist. A mind map saves one change at a time, each from the root the
-  server last stored (it refuses a save made from an older root, or for a block
-  that is no longer a mind map, with 409, and keeps the block's other fields);
-  leaving the step saves the last edit at once, a draft that did not save is
-  kept for when the step opens again, and closing the page with a change not
-  saved asks first. A save whose outcome is unknown (the connection dropped,
-  a server error, an unreadable answer) is sent again as it was before
-  anything newer; the server takes a root it already holds as saved. The
-  reader's course takes a saved block only while it still holds the block
-  the save started from (a late answer cannot bring back a block the
-  assistant has since replaced). The editor says when a change was too
-  large, refused or failed. The map opens through Mind Elixir 5's
-  `init(data)` (a test runs the installed bundle). The assistant's rewrite
-  and transformation are written only over the block they were made from
-  (409 `block_changed` if a learner's save landed meanwhile). Python/JavaScript run in a browser Web Worker with an execution
+  edits persist, each saved over the block as the editor last knew it: code
+  over the source and language it started from, a mind map over the root the
+  server last stored. A save made from an older version (the assistant
+  rewrote the block, another save landed first), for a block now of another
+  type, or in a lesson being written again is refused with 409 and writes
+  nothing; the learner's code stays in the editor, and a mind map says so. A
+  save whose outcome is unknown (the connection dropped, a server error, an
+  unreadable answer) is sent again as it was before anything newer; the
+  server takes a block that already holds the change as saved. A mind map
+  saves one change at a time after a short pause, including undo and redo
+  (which Mind Elixir does not report) and a topic still open for typing when
+  the page is hidden or the step is left (Escape and an empty topic save
+  nothing); a draft that did not save is kept for when the step opens again,
+  and closing the page with a change not saved asks first. The map opens
+  through Mind Elixir 5's `init(data)` (tests run the installed bundle).
+  Each save answers with its lesson as stored. Every write of a lesson's
+  blocks or status raises the lesson's version, and the reader keeps the
+  newer copy of each lesson whatever order answers arrive in (a save's
+  answer, a polled or assistant-updated course read before it). The
+  assistant's rewrite and transformation are written only over the block
+  they were made from (409 `block_changed` if a learner's save landed
+  meanwhile; 404 if the block was removed). Python/JavaScript run in a
+  browser Web Worker with an execution
   timeout; Python loads Pyodide separately from that execution budget.
 - Course library search, status filters, sorting, pagination, generation status,
   course deletion, and share management.

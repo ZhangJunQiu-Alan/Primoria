@@ -1,6 +1,5 @@
 "use client";
 
-import type { BlockStillCurrent } from "@/lib/courses/replace-block";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -24,6 +23,7 @@ import type {
   VisualBlock,
   WorksheetBlock,
   WorksheetItem,
+  Lesson,
 } from "@/lib/courses/types";
 import { CourseInlineMarkdown, CourseMarkdown } from "@/components/course/course-markdown";
 import type {
@@ -42,12 +42,12 @@ type RendererVariant = "tool" | "course";
 type CodeBlockRunnerProps = {
   block: CodeBlock;
   courseId?: string;
-  onSaved?: (block: CodeBlock) => void;
+  onSaved?: (lesson: Lesson) => void;
 };
 type MindMapBlockRendererProps = {
   block: MindMapBlock;
   courseId?: string;
-  onSaved?: (block: MindMapBlock) => void;
+  onSaved?: (lesson: Lesson) => void;
 };
 type WidgetRendererProps = {
   title: string;
@@ -133,14 +133,15 @@ function CourseLazyBlockLoading({ label }: { label: string }) {
 export function BlockRenderer({
   block,
   courseId,
-  onBlockUpdated,
+  onLessonSaved,
   contentLanguage,
   lessonGenerating = false,
   onPracticeStateChange,
 }: {
   block: CourseBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
+  /** A block saved by the learner: its lesson as stored. */
+  onLessonSaved?: (lesson: Lesson) => void;
   contentLanguage?: string | null;
   /** The lesson is still a preview: its quizzes cannot be submitted yet. */
   lessonGenerating?: boolean;
@@ -152,7 +153,7 @@ export function BlockRenderer({
   if (block.type === "transfer") return <TransferBlockView block={block} />;
   if (block.type === "visual") return <VisualBlockView block={block} />;
   if (block.type === "image") return <ImageBlockView block={block} />;
-  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} onBlockUpdated={onBlockUpdated} />;
+  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} onLessonSaved={onLessonSaved} />;
   if (block.type === "quiz") {
     // Keyed by its questions too: a quiz the writer rewrote under the same id
     // starts over instead of keeping answers chosen for other questions.
@@ -167,7 +168,7 @@ export function BlockRenderer({
       />
     );
   }
-  if (block.type === "mind_map") return <MindMapBlockView block={block} courseId={courseId} onBlockUpdated={onBlockUpdated} />;
+  if (block.type === "mind_map") return <MindMapBlockView block={block} courseId={courseId} onLessonSaved={onLessonSaved} />;
   if (block.type === "slide") return <SlideBlockView block={block} />;
   if (block.type === "worksheet") return <WorksheetBlockView block={block} />;
   return <UnknownBlockView block={block} />;
@@ -375,15 +376,16 @@ function ImageBlockView({ block }: { block: ImageBlock }) {
 function CodeBlockView({
   block,
   courseId,
-  onBlockUpdated,
+  onLessonSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
+  /** A block saved by the learner: its lesson as stored. */
+  onLessonSaved?: (lesson: Lesson) => void;
 }) {
   return (
     <BlockShell kind="code" title={block.title}>
-      <CodeBlockRunner block={block} courseId={courseId} onSaved={onBlockUpdated} />
+      <CodeBlockRunner block={block} courseId={courseId} onSaved={onLessonSaved} />
     </BlockShell>
   );
 }
@@ -391,15 +393,16 @@ function CodeBlockView({
 function MindMapBlockView({
   block,
   courseId,
-  onBlockUpdated,
+  onLessonSaved,
 }: {
   block: MindMapBlock;
   courseId?: string;
-  onBlockUpdated?: (block: CourseBlock, isCurrent?: BlockStillCurrent) => void;
+  /** A block saved by the learner: its lesson as stored. */
+  onLessonSaved?: (lesson: Lesson) => void;
 }) {
   return (
     <BlockShell kind="mind_map" title={block.title}>
-      <MindMapBlockRenderer block={block} courseId={courseId} onSaved={onBlockUpdated} />
+      <MindMapBlockRenderer block={block} courseId={courseId} onSaved={onLessonSaved} />
     </BlockShell>
   );
 }

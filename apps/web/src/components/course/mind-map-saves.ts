@@ -1,5 +1,5 @@
 import { MAX_MIND_MAP_BYTES, mindMapBytes } from "@/lib/courses/block-limits";
-import type { MindMapBlock, MindMapNode } from "@/lib/courses/types";
+import type { Lesson, MindMapBlock, MindMapNode } from "@/lib/courses/types";
 
 /** The latest change's save: an unsaved map says so until a later change saves. */
 export type MindMapSaveState = "saved" | "too_large" | "conflict" | "failed";
@@ -8,20 +8,27 @@ export type MindMapSaver = {
   readonly state: MindMapSaveState;
   /** The map as last edited: the draft not saved yet, else the saved root. */
   current(): MindMapNode;
-  /** A change not saved yet, or a save on its way. */
+  /** A change not saved yet (or still being typed), or a save on its way. */
   pending(): boolean;
-  /** Record an edit now; it is saved after a short pause (or by flush). */
+  /** Record an edit now; it is saved after a short pause (or by flush). The
+   * map as it already is changes nothing. */
   change(root: MindMapNode): void;
   /** Save the latest edit now, after any save on its way. */
   flush(): Promise<MindMapSaveState>;
-  /** An editor shows this map: it is told the state now and while mounted;
-   * saved blocks go to `onSaved` (with the root that save started from) even
-   * after it unmounts (the reader keeps the course). */
+  /** An editor shows this map: it is told the state now and while mounted.
+   * `typing` is the topic it has open for typing: `read` gives the map with
+   * that text in it (null when none is open or it is unchanged), `commit`
+   * has the editor take it in (reported as an edit). Each save's lesson, as
+   * stored, goes to `onSaved` even after the editor unmounts (the reader
+   * keeps the course). */
   attach(input: {
     onState: (state: MindMapSaveState) => void;
-    onSaved?: (block: MindMapBlock, from: MindMapNode | null) => void;
+    onSaved?: (lesson: Lesson) => void;
+    typing?: Typing;
   }): () => void;
 };
+
+type Typing = { read(): MindMapNode | null; commit(): void };
 
 /** JSON values equal whatever order their keys come in (as jsonb reorders them). */
 export function sameJson(a: unknown, b: unknown): boolean {
@@ -48,7 +55,8 @@ export const MIND_MAP_SAVE_DELAY_MS = 300;
 // is unknown (the connection dropped, the server failed, or its answer could
 // not be read) is sent again as it was before anything newer: the server
 // takes a root it already holds as saved, so it lands once either way.
-const savers = new Map<string, MindMapSaver & { idle(): boolean }>();
+type RegisteredSaver = MindMapSaver & { idle(): boolean; hidden(): void };
+const savers = new Map<string, RegisteredSaver>();
 let pageHooksInstalled = false;
 
 function installPageHooks() {
@@ -61,7 +69,7 @@ function installPageHooks() {
     event.returnValue = true;
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") for (const saver of savers.values()) void saver.flush();
+    if (document.visibilityState === "hidden") for (const saver of savers.values()) saver.hidden();
   });
 }
 
@@ -86,7 +94,8 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
   let state: MindMapSaveState = "saved";
   let mounted = 0;
   let onState: ((state: MindMapSaveState) => void) | null = null;
-  let onSaved: ((block: MindMapBlock, from: MindMapNode | null) => void) | null = null;
+  let onSaved: ((lesson: Lesson) => void) | null = null;
+  let typing: Typing | null = null;
 
   const setState = (next: MindMapSaveState) => {
     state = next;
@@ -115,9 +124,13 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
       setState(response.status === 413 ? "too_large" : response.status === 409 ? "conflict" : "failed");
       return;
     }
-    const body = (await response.json().catch(() => null)) as { block?: Partial<MindMapBlock> } | null;
+    const body = (await response.json().catch(() => null)) as { block?: Partial<MindMapBlock>; lesson?: Partial<Lesson> } | null;
     const block = body?.block;
-    if (!block || block.id !== blockId || block.type !== "mind_map" || !block.root || typeof block.root !== "object") {
+    const lesson = body?.lesson;
+    if (
+      !block || block.id !== blockId || block.type !== "mind_map" || !block.root || typeof block.root !== "object"
+      || !lesson || typeof lesson.id !== "string" || !Array.isArray(lesson.blocks) || !lesson.blocks.some((entry) => entry?.id === blockId)
+    ) {
       uncertain = request;
       setState("failed");
       return;
@@ -126,17 +139,18 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
     base = block.root;
     if (draft === request.root) draft = null;
     setState("saved");
-    onSaved?.(block as MindMapBlock, request.base);
+    onSaved?.(lesson as Lesson);
   }
 
-  const saver: MindMapSaver & { idle(): boolean } = {
+  const saver: RegisteredSaver = {
     get state() {
       return state;
     },
     current: () => draft ?? base ?? root,
-    pending: () => draft !== null || uncertain !== null || sending !== null,
+    pending: () => draft !== null || uncertain !== null || sending !== null || Boolean(typing?.read()),
     idle: () => mounted === 0 && draft === null && uncertain === null && sending === null && timer === null,
     change(next) {
+      if (sameJson(next, saver.current())) return;
       draft = snapshot(next);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -170,14 +184,32 @@ export function mindMapSaver({ courseId, blockId, root }: { courseId: string; bl
       forgetWhenIdle();
       return state;
     },
+    // The page may not come back: a topic typed into is taken in (as leaving
+    // it would) and saved with the rest; one left as it was stays open.
+    hidden() {
+      if (typing?.read()) {
+        try {
+          typing.commit();
+        } catch (error) {
+          console.error("[course] Mind map topic could not be taken in:", error);
+        }
+        const typed = typing?.read();
+        if (typed) saver.change(typed);
+      }
+      void saver.flush();
+    },
     attach(input) {
       mounted += 1;
       onState = input.onState;
+      typing = input.typing ?? null;
       if (input.onSaved) onSaved = input.onSaved;
       input.onState(state);
       return () => {
         mounted -= 1;
-        if (mounted === 0) onState = null;
+        if (mounted === 0) {
+          onState = null;
+          typing = null;
+        }
         forgetWhenIdle();
       };
     },

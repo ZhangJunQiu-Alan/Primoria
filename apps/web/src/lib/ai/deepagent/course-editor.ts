@@ -178,7 +178,6 @@ export async function editBlock(
   await assertPersistableCourseBlock(next);
   // Written only over the block the rewrite was made from.
   const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId, block);
-  if (!updatedCourse) throw new Error("Update failed");
   await recordCourseEditEvent({
     courseId: input.courseId,
     lessonId: lessonIdForBlock(updatedCourse, input.blockId),
@@ -268,7 +267,6 @@ export async function transformBlock(
   await assertPersistableCourseBlock(next);
   // Written only over the block the new one was generated from.
   const updatedCourse = await updateBlock(input.courseId, input.blockId, next, ownerId, previous);
-  if (!updatedCourse) throw new Error("Update failed");
 
   await recordCourseEditEvent({
     courseId: input.courseId,

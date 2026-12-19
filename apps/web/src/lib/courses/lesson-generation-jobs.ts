@@ -182,7 +182,7 @@ export async function enqueueLessonGenerationJob(
         })
         .where(eq(lessonGenerationJobs.id, existing.id))
         .returning();
-      await tx.update(lessonsTable).set({ status: "generating", updatedAt: now }).where(eq(lessonsTable.id, lessonId));
+      await tx.update(lessonsTable).set({ status: "generating", version: sql`${lessonsTable.version} + 1`, updatedAt: now }).where(eq(lessonsTable.id, lessonId));
       return { kind: "retried", job: rowToJob(rows[0]) };
     }
 
@@ -203,7 +203,7 @@ export async function enqueueLessonGenerationJob(
         updatedAt: now,
       })
       .returning();
-    await tx.update(lessonsTable).set({ status: "generating", updatedAt: now }).where(eq(lessonsTable.id, lessonId));
+    await tx.update(lessonsTable).set({ status: "generating", version: sql`${lessonsTable.version} + 1`, updatedAt: now }).where(eq(lessonsTable.id, lessonId));
     return { kind: "queued", job: rowToJob(rows[0]) };
   };
   const result = await (db ? run(db) : getDb().transaction(run));
@@ -263,7 +263,7 @@ export async function failExhaustedLessonGenerationJobs(): Promise<void> {
         .where(eq(lessonGenerationJobs.id, job.id));
       await tx
         .update(lessonsTable)
-        .set({ status: "planned", blocks: null, updatedAt: now })
+        .set({ status: "planned", blocks: null, version: sql`${lessonsTable.version} + 1`, updatedAt: now })
         .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
     });
   }
@@ -558,7 +558,7 @@ export async function failLessonGenerationJob(
     // Only reset the lesson if it still exists and is mid-generation.
     await tx
       .update(lessonsTable)
-      .set({ status: "planned", blocks: null, updatedAt: now })
+      .set({ status: "planned", blocks: null, version: sql`${lessonsTable.version} + 1`, updatedAt: now })
       .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
     return { ok: true, status: "failed" };
   });
@@ -597,7 +597,7 @@ export async function yieldLessonGenerationJob(fence: Fence): Promise<YieldLesso
         .where(eq(lessonGenerationJobs.id, job.id));
       await tx
         .update(lessonsTable)
-        .set({ status: "planned", blocks: null, updatedAt: now })
+        .set({ status: "planned", blocks: null, version: sql`${lessonsTable.version} + 1`, updatedAt: now })
         .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")));
       return { ok: true, status: "failed" };
     }
@@ -745,7 +745,7 @@ export async function publishPartialLessonBlocks(
 
     const updated = await tx
       .update(lessonsTable)
-      .set({ blocks: input.blocks, updatedAt: new Date() })
+      .set({ blocks: input.blocks, version: sql`${lessonsTable.version} + 1`, updatedAt: new Date() })
       .where(and(eq(lessonsTable.id, job.lessonId), eq(lessonsTable.status, "generating")))
       .returning({ id: lessonsTable.id });
     return { ok: updated.length > 0 };

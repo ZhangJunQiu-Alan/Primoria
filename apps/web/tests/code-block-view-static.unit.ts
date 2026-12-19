@@ -39,14 +39,15 @@ function main() {
   assert(view.includes("method: \"PATCH\""), "save uses PATCH");
   assert(view.includes("const dirty = code !== savedCode"), "view tracks unsaved edits");
   // External block.code changes are adopted only when the editor is clean.
-  assert(view.includes("block.code !== syncedCode"), "view syncs external block.code updates");
+  assert(view.includes("block.code !== synced.code || block.language !== synced.language"), "view syncs external block updates");
   assert(view.includes("if (code === savedCode)"), "external sync preserves unsaved edits");
   assert(view.includes("beforeunload"), "view warns on unsaved leave");
 
   // Saved code is lifted into the parent course state (Copilot context + remount).
-  assert(view.includes("onSaved?.(") , "view notifies parent on save");
-  assert(blockRenderer.includes("onBlockUpdated") && blockRenderer.includes("onSaved={onBlockUpdated}"), "block-renderer threads the save callback");
-  assert(detail.includes("updateBlockInCourse") && detail.includes("onBlockUpdated={updateBlockInCourse}"), "course detail updates course state on block save");
+  assert(view.includes("onSaved?.(lesson as Lesson)"), "view hands the stored lesson to the parent on save");
+  assert(view.includes("body: JSON.stringify({ type: \"code\", code: save.code, base: save.base })"), "save names the source it was made from");
+  assert(blockRenderer.includes("onSaved={onLessonSaved}"), "block-renderer threads the save callback");
+  assert(detail.includes("applySavedLesson(prev, lesson)") && detail.includes("onLessonSaved={applySaved}"), "course detail keeps the newer copy of a saved lesson");
 
   // Output panel renders stdout/stderr/images.
   assert(view.includes("course-code-output-image"), "view renders matplotlib images");
@@ -74,12 +75,12 @@ function main() {
   assert(route.includes("requireAuthUser"), "route resolves auth and owner in one session lookup");
   assert(route.includes("const ownerId = user?.id ?? null"), "route passes the resolved owner into the store helper");
   assert(route.includes("if (denied) return denied"), "route returns 401 on expired session, not 404");
-  assert(route.includes("not a code block") && route.includes("status: 400"), "route maps not_code to 400");
+  assert(route.includes("block_changed:") && route.includes("code: result.reason }, { status: 409 }"), "route maps a block of another type to 409");
   // Single-read save: backfill lives in the store helper, route calls it once.
   assert(route.includes("saveCodeBlockSource"), "route uses the single-read save helper");
   assert(!route.includes("getCourse"), "route no longer double-reads the course");
-  assert(store.includes("export async function saveCodeBlockSource"), "store exposes single-read code-block save");
-  assert(store.includes("prev.originalCode ?? prev.code"), "store backfills originalCode on first save");
+  assert(store.includes("export function saveCodeBlockSource"), "store exposes single-read code-block save");
+  assert(store.includes("current.originalCode ?? current.code"), "store backfills originalCode on first save");
 
   console.log("code-block-view-static.unit: OK");
 }

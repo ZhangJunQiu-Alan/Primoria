@@ -32,11 +32,14 @@ const LIMIT = 4.5 * 1024 * 1024;
 const quoteHeavy = (chars: number) => '"\\\n'.repeat(Math.ceil(chars / 3)).slice(0, chars);
 
 beforeEach(() => {
-  state.saveCodeBlockSource.mockReset().mockResolvedValue({ ok: true, course: {} });
-  state.saveMindMapRoot.mockReset().mockImplementation(async (_course: string, blockId: string, { root }: { root: unknown }) => ({
-    ok: true,
-    block: { id: blockId, type: "mind_map", title: "Map", root },
-  }));
+  state.saveCodeBlockSource.mockReset().mockImplementation(async (_course: string, blockId: string, { code }: { code: string }) => {
+    const block = { id: blockId, type: "code", title: "Code", language: "python", explanation: "", code };
+    return { ok: true, block, lesson: { id: "l1", version: 3, blocks: [block] } };
+  });
+  state.saveMindMapRoot.mockReset().mockImplementation(async (_course: string, blockId: string, { root }: { root: unknown }) => {
+    const block = { id: blockId, type: "mind_map", title: "Map", root };
+    return { ok: true, block, lesson: { id: "l1", version: 3, blocks: [block] } };
+  });
   state.getCourse.mockReset();
   state.byteStream.mockClear();
 });
@@ -49,14 +52,41 @@ describe("saving a block", () => {
   it("refuses code past the cap with 413 and saves code within it", async () => {
     const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
     const { MAX_CODE_BLOCK_CHARS } = await import("../src/lib/courses/block-limits");
-    const tooLong = await PATCH(patch({ type: "code", code: "x".repeat(MAX_CODE_BLOCK_CHARS + 1) }), params);
+    const base = { code: "print(1)", language: "python" };
+    const tooLong = await PATCH(patch({ type: "code", code: "x".repeat(MAX_CODE_BLOCK_CHARS + 1), base }), params);
     expect(tooLong.status).toBe(413);
     expect(await tooLong.json()).toMatchObject({ code: "too_large" });
     expect(state.saveCodeBlockSource).not.toHaveBeenCalled();
     const longest = quoteHeavy(MAX_CODE_BLOCK_CHARS);
-    expect(JSON.stringify({ type: "code", code: longest }).length).toBeLessThan(LIMIT);
-    expect((await PATCH(patch({ type: "code", code: longest }), params)).status).toBe(200);
+    // Saved over code as long: the request carries both.
+    const longestSave = { type: "code", code: longest, base: { code: longest, language: "python" } };
+    expect(JSON.stringify(longestSave).length).toBeLessThan(LIMIT);
+    expect((await PATCH(patch(longestSave), params)).status).toBe(200);
     expect(state.saveCodeBlockSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves code only from the source and language it started from, answering with its lesson", async () => {
+    const { PATCH } = await import("../src/app/api/courses/[id]/blocks/[blockId]/route");
+    expect((await PATCH(patch({ type: "code", code: "print(2)" }), params)).status).toBe(400);
+    expect((await PATCH(patch({ type: "code", code: "print(2)", base: { code: "print(1)" } }), params)).status).toBe(400);
+    expect(state.saveCodeBlockSource).not.toHaveBeenCalled();
+
+    const base = { code: "print(1)", language: "python" };
+    const saved = await PATCH(patch({ type: "code", code: "print(2)", base }), params);
+    expect(saved.status).toBe(200);
+    expect(state.saveCodeBlockSource).toHaveBeenCalledWith("c1", "b1", { code: "print(2)", base }, "u1");
+    expect(await saved.json()).toMatchObject({ ok: true, block: { code: "print(2)" }, lesson: { id: "l1", version: 3 } });
+
+    // Characters Postgres cannot store are dropped, not a server error.
+    await PATCH(patch({ type: "code", code: "print('a\u0000b\ud800')", base: { code: "print(2)\u0000", language: "python" } }), params);
+    expect(state.saveCodeBlockSource).toHaveBeenLastCalledWith("c1", "b1", { code: "print('ab\ufffd')", base: { code: "print(2)", language: "python" } }, "u1");
+
+    for (const [reason, status, code] of [["stale", 409, "stale"], ["block_changed", 409, "block_changed"], ["lesson_generating", 409, "lesson_generating"], ["not_found", 404, undefined]] as const) {
+      state.saveCodeBlockSource.mockResolvedValueOnce({ ok: false, reason });
+      const refused = await PATCH(patch({ type: "code", code: "print(2)", base }), params);
+      expect(refused.status).toBe(status);
+      if (code) expect(await refused.json()).toMatchObject({ code });
+    }
   });
 
   it("refuses a mind map past the cap, counted in UTF-8 bytes", async () => {
@@ -86,9 +116,9 @@ describe("saving a block", () => {
     const saved = await PATCH(patch({ type: "mind_map", root, base: { id: "r", topic: "Old" } }), params);
     expect(saved.status).toBe(200);
     expect(state.saveMindMapRoot).toHaveBeenCalledWith("c1", "b1", { root: { id: "r", topic: "Waves", children: [] }, base: { id: "r", topic: "Old" } }, "u1");
-    expect(await saved.json()).toMatchObject({ ok: true, block: { title: "Map", root: { topic: "Waves" } } });
+    expect(await saved.json()).toMatchObject({ ok: true, block: { title: "Map", root: { topic: "Waves" } }, lesson: { id: "l1", version: 3 } });
 
-    for (const [reason, status, code] of [["stale", 409, "stale"], ["not_mind_map", 409, "block_changed"], ["not_found", 404, undefined]] as const) {
+    for (const [reason, status, code] of [["stale", 409, "stale"], ["block_changed", 409, "block_changed"], ["not_found", 404, undefined]] as const) {
       state.saveMindMapRoot.mockResolvedValueOnce({ ok: false, reason });
       const refused = await PATCH(patch({ type: "mind_map", root, base: null }), params);
       expect(refused.status).toBe(status);

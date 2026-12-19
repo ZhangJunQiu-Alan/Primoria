@@ -1,15 +1,22 @@
 "use client";
 
-import type { BlockStillCurrent } from "@/lib/courses/replace-block";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { python } from "@codemirror/lang-python";
 import { javascript } from "@codemirror/lang-javascript";
-import type { CodeBlock } from "@/lib/courses/types";
+import type { CodeBlock, Lesson } from "@/lib/courses/types";
 import { CourseMarkdown } from "@/components/course/course-markdown";
 import { runnableLanguage, type RunPhase, type RunResult } from "@/lib/code-runner";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), { ssr: false });
+
+/** The source and language a save is made from (what the server held when
+ * the editor last knew it). */
+type CodeBase = { code: string; language: string };
+type CodeSave = { code: string; base: CodeBase };
+
+const CONFLICT_MESSAGE = "这段代码在别处被改过（例如 AI 助手改写了它），这次保存没有生效。你的修改还在编辑器里：先复制它，再刷新页面查看最新版本。";
+const UNKNOWN_MESSAGE = "没有收到保存结果（网络中断），再点一次保存会重试。";
 
 function phaseLabel(phase: RunPhase): string {
   return phase === "loading-runtime" ? "正在加载运行环境…" : "运行中…";
@@ -22,7 +29,8 @@ export function CodeBlockView({
 }: {
   block: CodeBlock;
   courseId?: string;
-  onSaved?: (block: CodeBlock, isCurrent?: BlockStillCurrent) => void;
+  /** Each save's lesson as stored, for the reader's copy of the course. */
+  onSaved?: (lesson: Lesson) => void;
 }) {
   const lang = runnableLanguage(block.language);
 
@@ -51,7 +59,8 @@ function RunnableCodeBlock({
   block: CodeBlock;
   courseId?: string;
   language: "python" | "javascript";
-  onSaved?: (block: CodeBlock, isCurrent?: BlockStillCurrent) => void;
+  /** Each save's lesson as stored, for the reader's copy of the course. */
+  onSaved?: (lesson: Lesson) => void;
 }) {
   // The AI-generated original, used by "restore original". block.code may already
   // be a user edit (originalCode is backfilled on first save).
@@ -63,21 +72,28 @@ function RunnableCodeBlock({
   const [output, setOutput] = useState<RunResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // What a save is made from; and a save whose outcome is unknown, sent again
+  // as it was before anything newer.
+  const [base, setBase] = useState<CodeBase>({ code: block.code, language: block.language });
+  const [uncertain, setUncertain] = useState<CodeSave | null>(null);
 
-  // Adopt external changes to block.code (AI-tutor revision, course refresh) but
-  // only when the editor is clean, so unsaved edits are never silently dropped.
+  // Adopt external changes to the block (AI-tutor revision, course refresh) but
+  // only when the editor is clean, so unsaved edits are never silently dropped
+  // (a save of them is then refused as made from an older version).
   // Render-phase sync (React docs "adjusting state on prop change") avoids the
   // extra render + flash a useEffect would cause.
-  const [syncedCode, setSyncedCode] = useState(block.code);
-  if (block.code !== syncedCode) {
-    setSyncedCode(block.code);
+  const [synced, setSynced] = useState<CodeBase>({ code: block.code, language: block.language });
+  if (block.code !== synced.code || block.language !== synced.language) {
+    setSynced({ code: block.code, language: block.language });
     if (code === savedCode) {
       setCode(block.code);
       setSavedCode(block.code);
+      setBase({ code: block.code, language: block.language });
     }
   }
 
-  const dirty = code !== savedCode;
+  // A save whose outcome is unknown counts as unsaved until it is settled.
+  const dirty = code !== savedCode || uncertain !== null;
   const running = phase !== null;
   const canSave = !!courseId && dirty && !saving;
   const canRestore = code !== originalCode;
@@ -116,29 +132,65 @@ function RunnableCodeBlock({
     if (!courseId) return;
     setSaving(true);
     setSaveError(null);
-    try {
-      const res = await fetch(`/api/courses/${courseId}/blocks/${block.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "code", code }),
-      });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error ?? `保存失败（${res.status}）`);
+    // Saved: what the server now holds. Refused: nothing was written (the
+    // message says why). Unknown: it may have landed.
+    const send = async (save: CodeSave): Promise<CodeBase | "refused" | "unknown"> => {
+      let res: Response;
+      try {
+        res = await fetch(`/api/courses/${courseId}/blocks/${block.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "code", code: save.code, base: save.base }),
+        });
+      } catch {
+        setSaveError(UNKNOWN_MESSAGE);
+        return "unknown";
       }
-      setSavedCode(code);
-      // Lift the new code into the parent course state so the Copilot context and
-      // any later remount read the saved version, not the stale generated one.
-      // Mirrors the server's originalCode backfill.
-      // Only while the reader still has it as code: a save answering after the
-      // assistant turned the block into another type must not bring it back.
-      onSaved?.({ ...block, code, originalCode: block.originalCode ?? block.code }, (current) => current.type === "code");
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
+      const data = (await res.json().catch(() => null)) as
+        | { error?: string; block?: Partial<CodeBlock>; lesson?: Partial<Lesson> }
+        | null;
+      if (res.ok) {
+        const saved = data?.block;
+        const lesson = data?.lesson;
+        if (
+          !saved || saved.id !== block.id || saved.type !== "code" || typeof saved.code !== "string" || typeof saved.language !== "string"
+          || !lesson || typeof lesson.id !== "string" || !Array.isArray(lesson.blocks)
+        ) {
+          setSaveError(UNKNOWN_MESSAGE);
+          return "unknown";
+        }
+        // The lesson as stored: the reader keeps whichever copy is newer.
+        onSaved?.(lesson as Lesson);
+        return { code: saved.code, language: saved.language };
+      }
+      setSaveError(res.status === 409 ? CONFLICT_MESSAGE : data?.error ?? `保存失败（${res.status}）`);
+      return res.status >= 500 ? "unknown" : "refused";
+    };
+    try {
+      let from = base;
+      if (uncertain) {
+        const settled = await send(uncertain);
+        if (settled === "unknown") return;
+        setUncertain(null);
+        if (settled === "refused") return;
+        from = settled;
+        setBase(settled);
+        setSavedCode(settled.code);
+        // The code as stored (characters Postgres cannot hold are dropped).
+        setCode((current) => (current === uncertain.code ? settled.code : current));
+      }
+      if (code === from.code) return;
+      const request = { code, base: from };
+      const result = await send(request);
+      if (result === "unknown") setUncertain(request);
+      if (typeof result !== "object") return;
+      setBase(result);
+      setSavedCode(result.code);
+      setCode((current) => (current === request.code ? result.code : current));
     } finally {
       setSaving(false);
     }
-  }, [block, code, courseId, onSaved]);
+  }, [base, block.id, code, courseId, onSaved, uncertain]);
 
   const handleRestore = useCallback(() => {
     setCode(originalCode);

@@ -44,7 +44,6 @@ vi.mock("@/lib/browser-script-loader", () => ({
 
 const { MindMapBlockRenderer } = await import("@/components/course/mind-map-block-renderer");
 const { sameJson } = await import("@/components/course/mind-map-saves");
-const { replaceCourseBlock } = await import("@/lib/courses/replace-block");
 const { I18nProvider } = await import("@/lib/i18n/client");
 const { getDictionary } = await import("@/lib/i18n/dictionaries");
 const { MAX_MIND_MAP_BYTES } = await import("@/lib/courses/block-limits");
@@ -60,16 +59,21 @@ let blockSeq = 0;
 let blockId = "";
 
 // The server as the route and saveMindMapRoot answer: a root it holds is
-// saved; otherwise it must hold the save's base; it answers with the block.
-const server = { stored: small as unknown };
-const savedResponse = (savedRoot: unknown) =>
-  new Response(JSON.stringify({ ok: true, block: { id: blockId, type: "mind_map", title: "Map", root: savedRoot } }), { status: 200 });
+// saved; otherwise it must hold the save's base; it answers with the block
+// and its lesson, whose version each write raises.
+const server = { stored: small as unknown, version: 1 };
+const answer = (id: string, savedRoot: unknown, version: number) => {
+  const block = { id, type: "mind_map", title: "Map", root: savedRoot };
+  return new Response(JSON.stringify({ ok: true, block, lesson: { id: "l1", version, blocks: [block] } }), { status: 200 });
+};
 function serve(body: { root: unknown; base: unknown }): Response {
-  if (sameJson(server.stored, body.root)) return savedResponse(server.stored);
+  if (sameJson(server.stored, body.root)) return answer(blockId, server.stored, server.version);
   if (!sameJson(server.stored, body.base)) return new Response(JSON.stringify({ code: "stale" }), { status: 409 });
   server.stored = body.root;
-  return savedResponse(body.root);
+  server.version += 1;
+  return answer(blockId, body.root, server.version);
 }
+const savedRoots = () => onSaved.mock.calls.map(([lesson]) => (lesson as { blocks: { root: unknown }[] }).blocks[0].root);
 const bodyOf = (init: RequestInit) => JSON.parse(init.body as string) as { root: unknown; base: unknown };
 const sent = (index: number) => bodyOf(fetchMock.mock.calls[index][1] as RequestInit);
 
@@ -115,6 +119,7 @@ beforeEach(async () => {
   blockSeq += 1;
   blockId = `b${blockSeq}`;
   server.stored = small;
+  server.version = 1;
   fetchMock.mockReset().mockImplementation(async (_url: string, init: RequestInit) => serve(bodyOf(init)));
   onSaved.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -130,8 +135,7 @@ afterEach(async () => {
   await pause(0);
   // Drafts a test left unsaved (a refused save keeps its draft) are saved
   // now, so the next test starts with no map left to save.
-  fetchMock.mockImplementation(async (url: string, init: RequestInit) =>
-    new Response(JSON.stringify({ ok: true, block: { id: url.split("/").pop(), type: "mind_map", root: bodyOf(init).root } }), { status: 200 }));
+  fetchMock.mockImplementation(async (url: string, init: RequestInit) => answer(url.split("/").pop()!, bodyOf(init).root, 99));
   await hidePage();
   expect(leavePage()).toBe(false);
   container.remove();
@@ -184,9 +188,17 @@ describe("mind map saving", () => {
     expect(sent(1)).toEqual({ type: "mind_map", root: second, base: first });
     expect(status()).toBe("");
     expect(server.stored).toEqual(second);
-    // The reader's copy of the course gets each saved block.
-    expect(onSaved.mock.calls.map(([block]) => block.root.topic)).toEqual(["Waves 1", "Waves 2"]);
-    expect(onSaved.mock.calls[1][0]).toMatchObject({ id: blockId, title: "Map" });
+    // The reader's copy of the course gets each save's lesson as stored.
+    expect(savedRoots()).toEqual([first, second]);
+    expect(onSaved.mock.calls.map(([lesson]) => lesson.version)).toEqual([2, 3]);
+    expect(onSaved.mock.calls[1][0]).toMatchObject({ id: "l1", blocks: [{ id: blockId, title: "Map" }] });
+  });
+
+  it("sends nothing for an operation that leaves the map as it is", async () => {
+    await change({ ...small });
+    await change({ children: [], topic: "Waves", id: "r" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(leavePage()).toBe(false);
   });
 
   it("says when the map changed elsewhere", async () => {
@@ -217,11 +229,14 @@ describe("mind map saving", () => {
     expect(status()).toBe("");
   });
 
-  it("does not take a save as done when its answer cannot be read", async () => {
+  it.each([
+    ["is cut short", '{"ok":true,"block":{"id"'],
+    ["has no lesson", null],
+  ] as const)("does not take a save as done when its answer %s", async (_label, text) => {
     const first = { ...small, topic: "Waves 1" };
     fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => {
       serve(bodyOf(init));
-      return new Response('{"ok":true,"block":{"id"', { status: 200 });
+      return new Response(text ?? JSON.stringify({ ok: true, block: { id: blockId, type: "mind_map", root: first } }), { status: 200 });
     });
     await change(first);
     expect(status()).toBe(t.mindMapSaveFailed);
@@ -232,7 +247,7 @@ describe("mind map saving", () => {
     await unmount();
     await pause(0);
     expect(sent(1)).toEqual({ type: "mind_map", root: first, base: small });
-    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ root: first }), expect.any(Function));
+    expect(savedRoots()).toEqual([first]);
     expect(leavePage()).toBe(false);
   });
 
@@ -259,7 +274,7 @@ describe("mind map saving", () => {
     await pause(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sent(0).root).toEqual(last);
-    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: blockId, root: last }), expect.any(Function));
+    expect(savedRoots()).toEqual([last]);
     // Nothing is left to keep: opening the step again starts from its props.
     await mount();
     expect(editor.opened).toEqual(small);
@@ -303,31 +318,19 @@ describe("mind map saving", () => {
 });
 
 describe("the reader's copy of the course", () => {
-  it("gets a saved block only while it still holds the map the save started from", async () => {
-    const first = { ...small, topic: "Waves 1" };
-    await change(first);
-    const [block, isCurrent] = onSaved.mock.calls[0] as [{ id: string }, (current: unknown) => boolean];
-    // Keys in another order (as jsonb returns them) are the same map.
-    expect(isCurrent({ id: blockId, type: "mind_map", root: { children: [], topic: "Waves", id: "r" } })).toBe(true);
-    expect(isCurrent({ id: blockId, type: "text", content: "Turned into text by the assistant" })).toBe(false);
-    expect(isCurrent({ id: blockId, type: "mind_map", root: { ...small, topic: "Rewritten" } })).toBe(false);
-
-    const lesson = (blocks: unknown[]) => ({ id: "l1", blocks });
-    const transformed = { lessons: [lesson([{ id: blockId, type: "text", content: "Now text" }])] } as never;
-    expect(replaceCourseBlock(transformed, block as never, isCurrent as never)).toBe(transformed);
-    const current = { lessons: [lesson([{ id: blockId, type: "mind_map", root: small }])] } as never;
-    const replaced = replaceCourseBlock(current, block as never, isCurrent as never) as unknown as { lessons: { blocks: unknown[] }[] };
-    expect(replaced.lessons[0].blocks[0]).toBe(block);
-  });
-
-  it("is updated through those checks by the reader", async () => {
+  it("is given each save's lesson, kept by version", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
     const renderer = read("src/components/course/block-renderer.tsx");
-    expect(renderer).toMatch(/block\.type === "mind_map"\) return <MindMapBlockView block=\{block\} courseId=\{courseId\} onBlockUpdated=\{onBlockUpdated\} \/>/);
-    expect(renderer).toMatch(/<MindMapBlockRenderer block=\{block\} courseId=\{courseId\} onSaved=\{onBlockUpdated\} \/>/);
-    expect(read("src/components/course/course-detail-client.tsx")).toMatch(/setCourse\(\(prev\) => replaceCourseBlock\(prev, next, isCurrent\)\)/);
-    expect(read("src/components/course/code-block-view.tsx")).toMatch(/\(current\) => current\.type === "code"\);/);
+    expect(renderer).toMatch(/block\.type === "mind_map"\) return <MindMapBlockView block=\{block\} courseId=\{courseId\} onLessonSaved=\{onLessonSaved\} \/>/);
+    expect(renderer).toMatch(/<MindMapBlockRenderer block=\{block\} courseId=\{courseId\} onSaved=\{onLessonSaved\} \/>/);
+    expect(renderer).toMatch(/<CodeBlockRunner block=\{block\} courseId=\{courseId\} onSaved=\{onLessonSaved\} \/>/);
+    const detail = read("src/components/course/course-detail-client.tsx");
+    expect(detail).toMatch(/setCourse\(\(prev\) => applySavedLesson\(prev, lesson\)\)/);
+    // Every whole course the reader is given merges by version.
+    expect(detail.match(/setCourse\(/g)).toHaveLength(5);
+    expect(detail.match(/setCourse\(\(prev\) => mergeCourseSnapshot\(prev, next\)\)/g)).toHaveLength(4);
+    expect(detail).toMatch(/applySnapshot\(nextCourse\)/);
   });
 });

@@ -7,7 +7,7 @@ import { getCurrentUser } from "../auth/session";
 import { getDb, hasDatabaseUrl, type DbOrTx } from "../db/client";
 import { courses as coursesTable, lessons as lessonsTable } from "../db/schema";
 import { upgradeInteractiveBlock } from "../interactive/payload";
-import { CourseEditConflictError } from "./errors";
+import { CourseEditConflictError, CourseResourceNotFoundError } from "./errors";
 
 export async function saveCourse(course: Course, ownerId?: string | null, db?: DbOrTx): Promise<Course> {
   const resolvedOwnerId = await requireOwnerId(ownerId, "save course");
@@ -71,88 +71,106 @@ export async function listCourses(ownerId?: string | null, options: { includeArc
 /** Replace a block with one written from `expected`, the block as it was
  * read: if it changed since (a learner's save landed while the assistant
  * wrote), the replacement would drop that change, so it is refused
- * (CourseEditConflictError "block_changed"). */
+ * (CourseEditConflictError "block_changed"); if it is gone (removed meanwhile),
+ * CourseResourceNotFoundError "block". */
 export async function updateBlock(
   courseId: string,
   blockId: string,
   next: CourseBlock,
   ownerId: string | null | undefined,
   expected: CourseBlock,
-): Promise<Course | undefined> {
-  return mutateBlocks(courseId, ownerId, (lesson) => {
-    const current = lesson.blocks?.find((block) => block.id === blockId);
-    if (!current || !lesson.blocks) return null;
+): Promise<Course> {
+  let courseFound = false;
+  const saved = await editCourseLessons(courseId, ownerId, (course) => {
+    courseFound = true;
+    const lesson = course.lessons.find((candidate) => candidate.blocks?.some((block) => block.id === blockId));
+    const current = lesson?.blocks?.find((block) => block.id === blockId);
+    if (!lesson?.blocks || !current) return null;
     if (!isDeepStrictEqual(current, expected)) throw new CourseEditConflictError("block_changed");
-    return { ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) };
+    const edited = bumpLesson({ ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) });
+    return course.lessons.map((candidate) => (candidate === lesson ? edited : candidate));
   });
+  if (!saved) throw new CourseResourceNotFoundError(courseFound ? "block" : "course");
+  return saved;
 }
 
-/** Overwrite a code block's source in one read (vs. updateBlock, which re-reads
- * the course internally). Backfills originalCode with the AI-generated version on
- * first save. Returns a reason so the API can map to 404 vs 400. */
-export async function saveCodeBlockSource(
+export type LearnerSaveResult<B extends CourseBlock> =
+  | { ok: true; block: B; lesson: Lesson }
+  | { ok: false; reason: "not_found" | "block_changed" | "stale" | "lesson_generating" };
+
+/** A learner's change to one block (code they saved, a mind map they edited),
+ * made from the block as their editor last knew it: written only while the
+ * block is still of that type and is what the editor started from, so a save
+ * arriving after a later one (theirs, another tab's, or the assistant's) is
+ * refused as stale instead of landing over it. A block that already holds
+ * the change is a success without a write (a retry of a save that landed).
+ * Answers with the block and its lesson as stored, for the reader. */
+async function saveLearnerBlock<B extends CourseBlock>(
   courseId: string,
   blockId: string,
-  code: string,
+  save: { type: B["type"]; holds: (current: B) => boolean; startedFrom: (current: B) => boolean; apply: (current: B) => B },
   ownerId?: string | null,
-): Promise<{ ok: true; course: Course } | { ok: false; reason: "not_found" | "not_code" }> {
-  let reason: "not_found" | "not_code" = "not_found";
-  const saved = await editCourseLessons(courseId, ownerId, (course) => {
-    const existing = course.lessons.flatMap((lesson) => lesson.blocks ?? []).find((block) => block.id === blockId);
-    if (!existing) return null;
-    if (existing.type !== "code") {
-      reason = "not_code";
+): Promise<LearnerSaveResult<B>> {
+  let result: LearnerSaveResult<B> = { ok: false, reason: "not_found" };
+  await editCourseLessons(courseId, ownerId, (course) => {
+    const lesson = course.lessons.find((candidate) => candidate.blocks?.some((block) => block.id === blockId));
+    const current = lesson?.blocks?.find((block) => block.id === blockId);
+    if (!lesson?.blocks || !current) return null;
+    // A lesson being written again gets new blocks when it is published.
+    if (lesson.status !== "generated") {
+      result = { ok: false, reason: "lesson_generating" };
       return null;
     }
-    const prev = existing as CodeBlock;
-    const next: CodeBlock = { ...prev, code, originalCode: prev.originalCode ?? prev.code };
-    return course.lessons.map((lesson) =>
-      lesson.blocks?.some((block) => block.id === blockId)
-        ? bumpLesson({ ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) })
-        : lesson,
-    );
+    if (current.type !== save.type) {
+      result = { ok: false, reason: "block_changed" };
+      return null;
+    }
+    if (save.holds(current as B)) {
+      result = { ok: true, block: current as B, lesson };
+      return null;
+    }
+    if (!save.startedFrom(current as B)) {
+      result = { ok: false, reason: "stale" };
+      return null;
+    }
+    const next = save.apply(current as B);
+    const saved = bumpLesson({ ...lesson, blocks: lesson.blocks.map((block) => (block.id === blockId ? next : block)) });
+    result = { ok: true, block: next, lesson: saved };
+    return course.lessons.map((candidate) => (candidate === lesson ? saved : candidate));
   });
-  return saved ? { ok: true, course: saved } : { ok: false, reason };
+  return result;
 }
 
-/** Save a learner's mind map over the one they edited: `base` is the root
- * their editor last knew the server to hold. The block keeps its other fields;
- * it is written only while it is still a mind map whose root is `base` (a
- * save that arrives after a later one, or after the map changed elsewhere,
- * is refused as stale). A root already stored as given is a success. */
-export async function saveMindMapRoot(
+/** Save a learner's code over the source (and language) their editor started
+ * from. Backfills originalCode with the AI-generated version on first save. */
+export function saveCodeBlockSource(
+  courseId: string,
+  blockId: string,
+  input: { code: string; base: { code: string; language: string } },
+  ownerId?: string | null,
+): Promise<LearnerSaveResult<CodeBlock>> {
+  return saveLearnerBlock<CodeBlock>(courseId, blockId, {
+    type: "code",
+    holds: (current) => current.code === input.code,
+    startedFrom: (current) => current.code === input.base.code && current.language === input.base.language,
+    apply: (current) => ({ ...current, code: input.code, originalCode: current.originalCode ?? current.code }),
+  }, ownerId);
+}
+
+/** Save a learner's mind map over the root their editor last knew the server
+ * to hold (`base`); the block keeps its other fields. */
+export function saveMindMapRoot(
   courseId: string,
   blockId: string,
   input: { root: MindMapNode; base: unknown },
   ownerId?: string | null,
-): Promise<{ ok: true; block: MindMapBlock } | { ok: false; reason: "not_found" | "not_mind_map" | "stale" }> {
-  let reason: "not_found" | "not_mind_map" | "stale" = "not_found";
-  let block: MindMapBlock | null = null;
-  await editCourseLessons(courseId, ownerId, (course) => {
-    const existing = course.lessons.flatMap((lesson) => lesson.blocks ?? []).find((candidate) => candidate.id === blockId);
-    if (!existing) return null;
-    if (existing.type !== "mind_map") {
-      reason = "not_mind_map";
-      return null;
-    }
-    const current = existing as MindMapBlock;
-    if (isDeepStrictEqual(current.root ?? null, input.root)) {
-      block = current;
-      return null;
-    }
-    if (!isDeepStrictEqual(current.root ?? null, input.base ?? null)) {
-      reason = "stale";
-      return null;
-    }
-    const next: MindMapBlock = { ...current, root: input.root };
-    block = next;
-    return course.lessons.map((lesson) =>
-      lesson.blocks?.some((candidate) => candidate.id === blockId)
-        ? bumpLesson({ ...lesson, blocks: lesson.blocks.map((candidate) => (candidate.id === blockId ? next : candidate)) })
-        : lesson,
-    );
-  });
-  return block ? { ok: true, block } : { ok: false, reason };
+): Promise<LearnerSaveResult<MindMapBlock>> {
+  return saveLearnerBlock<MindMapBlock>(courseId, blockId, {
+    type: "mind_map",
+    holds: (current) => isDeepStrictEqual(current.root ?? null, input.root),
+    startedFrom: (current) => isDeepStrictEqual(current.root ?? null, input.base ?? null),
+    apply: (current) => ({ ...current, root: input.root }),
+  }, ownerId);
 }
 
 /** Insert after the block `afterBlockId` (resolved in the course as it is

@@ -1,6 +1,6 @@
 "use client";
 
-import { replaceCourseBlock, type BlockStillCurrent } from "@/lib/courses/replace-block";
+import { applySavedLesson, mergeCourseSnapshot } from "@/lib/courses/reader-merge";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -585,8 +585,8 @@ export function CourseDetailClient({
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as { course?: Course };
-        if (!cancelled && data.course) setCourse(data.course);
+        const { course: next } = (await res.json()) as { course?: Course };
+        if (!cancelled && next) setCourse((prev) => mergeCourseSnapshot(prev, next));
       } catch {
         // Best-effort streaming; the next tick or the completion refetch recovers.
       }
@@ -623,8 +623,8 @@ export function CourseDetailClient({
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as { course?: Course };
-        if (!cancelled && data.course) setCourse(data.course);
+        const { course: next } = (await res.json()) as { course?: Course };
+        if (!cancelled && next) setCourse((prev) => mergeCourseSnapshot(prev, next));
       } catch {
         // The next tick recovers.
       }
@@ -649,8 +649,8 @@ export function CourseDetailClient({
       ]);
       if (courseRes.status === 404) setCourseRemoved(true);
       if (courseRes.ok) {
-        const data = (await courseRes.json()) as { course?: Course };
-        if (data.course) setCourse(data.course);
+        const { course: next } = (await courseRes.json()) as { course?: Course };
+        if (next) setCourse((prev) => mergeCourseSnapshot(prev, next));
       }
       if (jobsRes.ok) {
         const data = (await jobsRes.json()) as { jobs?: LessonGenerationJobSummary[] };
@@ -663,8 +663,12 @@ export function CourseDetailClient({
 
   // Lift an in-place block edit (e.g. saved code) into the course state so the
   // Copilot context and any remount read the new version, not the stale one.
-  function updateBlockInCourse(next: CourseBlock, isCurrent?: BlockStillCurrent) {
-    setCourse((prev) => replaceCourseBlock(prev, next, isCurrent));
+  // Server answers can arrive out of order: each lesson keeps its newer copy.
+  function applySaved(lesson: Lesson) {
+    setCourse((prev) => applySavedLesson(prev, lesson));
+  }
+  function applySnapshot(next: Course) {
+    setCourse((prev) => mergeCourseSnapshot(prev, next));
   }
 
   function selectBlock(block: CourseBlock) {
@@ -911,7 +915,7 @@ export function CourseDetailClient({
                     block={currentBlock}
                     courseId={course.id}
                     contentLanguage={course.language}
-                    onBlockUpdated={updateBlockInCourse}
+                    onLessonSaved={applySaved}
                     lessonGenerating={currentLesson?.status !== "generated"}
                     onPracticeStateChange={reportPracticeState}
                   />
@@ -959,7 +963,7 @@ export function CourseDetailClient({
           selectedTextContext={activeSelectedTextContext}
           currentLessonId={currentLessonId}
           onCourseUpdated={(nextCourse) => {
-            setCourse(nextCourse);
+            applySnapshot(nextCourse);
             const nextBlocks = currentLessonBlocks(nextCourse, currentLessonId);
             if (selectedBlockId && !nextBlocks.some((block) => block.id === selectedBlockId)) {
               setSelectedBlockId(null);

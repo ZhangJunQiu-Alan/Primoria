@@ -4,7 +4,7 @@ import { saveCodeBlockSource, saveMindMapRoot } from "@/lib/courses/store";
 import { requireAuthUser } from "@/lib/auth/guard";
 import { CourseEditConflictError } from "@/lib/courses/errors";
 import type { MindMapNode } from "@/lib/courses/types";
-import { storableJson } from "@/lib/db/storable";
+import { storableJson, storableString } from "@/lib/db/storable";
 
 import { MAX_CODE_BLOCK_CHARS, mindMapBytes, MAX_MIND_MAP_BYTES } from "@/lib/courses/block-limits";
 
@@ -12,7 +12,8 @@ const PatchSchema = z.discriminatedUnion("type", [
   // `base`: the root the editor last knew saved (null for none); required, so
   // a save is never applied over a map it did not start from.
   z.object({ type: z.literal("mind_map"), root: z.record(z.string(), z.unknown()), base: z.unknown().refine((value) => value !== undefined, "base is required") }),
-  z.object({ type: z.literal("code"), code: z.string() }),
+  // `base`: the source and language the editor last knew saved.
+  z.object({ type: z.literal("code"), code: z.string(), base: z.object({ code: z.string(), language: z.string() }) }),
 ]);
 
 export async function PATCH(
@@ -53,24 +54,20 @@ export async function PATCH(
 }
 
 async function applyPatch(courseId: string, blockId: string, body: z.infer<typeof PatchSchema>, ownerId: string | null) {
-  if (body.type === "code") {
-    // Single-read read-modify-write (preserves other fields, backfills originalCode).
-    const result = await saveCodeBlockSource(courseId, blockId, body.code, ownerId);
-    if (!result.ok) {
-      return result.reason === "not_code"
-        ? NextResponse.json({ error: "Block is not a code block" }, { status: 400 })
-        : NextResponse.json({ error: "Not found" }, { status: 404 });
-    }
-    return NextResponse.json({ ok: true });
-  }
-
-  const result = await saveMindMapRoot(courseId, blockId, { root: storableJson(body.root) as MindMapNode, base: body.base }, ownerId);
-  if (result.ok) return NextResponse.json({ ok: true, block: result.block });
+  const result = body.type === "code"
+    // As Postgres can store it (a refusal of the write would be a server
+    // error the editor retries before every later save).
+    ? await saveCodeBlockSource(courseId, blockId, { code: storableString(body.code), base: { ...body.base, code: storableString(body.base.code) } }, ownerId)
+    : await saveMindMapRoot(courseId, blockId, { root: storableJson(body.root) as MindMapNode, base: body.base }, ownerId);
+  // The block and its lesson as stored: the reader keeps whichever copy of a
+  // lesson is newer, so a late answer cannot undo a later change.
+  if (result.ok) return NextResponse.json({ ok: true, block: result.block, lesson: result.lesson });
   if (result.reason === "not_found") return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json(
-    result.reason === "stale"
-      ? { error: "This mind map changed since it was opened. Reload to see the latest version.", code: "stale" }
-      : { error: "This block is no longer a mind map. Reload to see the latest version.", code: "block_changed" },
-    { status: 409 },
-  );
+  const what = body.type === "code" ? "This code" : "This mind map";
+  const refusal = {
+    stale: `${what} changed since it was opened. Reload to see the latest version.`,
+    block_changed: `This block is no longer ${body.type === "code" ? "code" : "a mind map"}. Reload to see the latest version.`,
+    lesson_generating: "This lesson is being written again. Reload once it is ready.",
+  }[result.reason];
+  return NextResponse.json({ error: refusal, code: result.reason }, { status: 409 });
 }
