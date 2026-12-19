@@ -210,7 +210,8 @@ export async function positionLearningGoal(
   const subjectQuery = input.learnerGoal?.trim() || input.query;
   const explicitlyNamedGraphIds = findExplicitSubjectGraphIds(subjectQuery);
   const explicitlyPrimaryGraphId = findPrimarySubjectGraphId(subjectQuery);
-  const deterministicGoal = classifyDeterministicGoal(input.query);
+  // Its rules pick or rule out subjects by name: only the learner's words count.
+  const deterministicGoal = classifyDeterministicGoal(subjectQuery);
   if (deterministicGoal?.kind === "out_of_library") {
     return {
       result: {

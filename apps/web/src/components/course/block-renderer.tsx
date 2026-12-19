@@ -44,6 +44,7 @@ type CodeBlockRunnerProps = {
   block: CodeBlock;
   courseId?: string;
   lessonVersion?: number;
+  lessonCreatedAt?: number;
   onSaved?: (lesson: Lesson) => void;
 };
 type MindMapBlockRendererProps = {
@@ -137,6 +138,7 @@ export function BlockRenderer({
   courseId,
   onLessonSaved,
   lessonVersion,
+  lessonCreatedAt,
   contentLanguage,
   lessonGenerating = false,
   onPracticeStateChange,
@@ -147,6 +149,8 @@ export function BlockRenderer({
   onLessonSaved?: (lesson: Lesson) => void;
   /** The version of the reader's copy of the block's lesson. */
   lessonVersion?: number;
+  /** When that lesson was created (a lesson removed and created again keeps its id). */
+  lessonCreatedAt?: number;
   contentLanguage?: string | null;
   /** The lesson is still a preview: its quizzes cannot be submitted yet. */
   lessonGenerating?: boolean;
@@ -160,6 +164,7 @@ export function BlockRenderer({
         courseId={courseId}
         onLessonSaved={onLessonSaved}
         lessonVersion={lessonVersion}
+        lessonCreatedAt={lessonCreatedAt}
         contentLanguage={contentLanguage}
         lessonGenerating={lessonGenerating}
         onPracticeStateChange={onPracticeStateChange}
@@ -173,6 +178,7 @@ function BlockView({
   courseId,
   onLessonSaved,
   lessonVersion,
+  lessonCreatedAt,
   contentLanguage,
   lessonGenerating,
   onPracticeStateChange,
@@ -181,6 +187,7 @@ function BlockView({
   courseId?: string;
   onLessonSaved?: (lesson: Lesson) => void;
   lessonVersion?: number;
+  lessonCreatedAt?: number;
   contentLanguage?: string | null;
   lessonGenerating: boolean;
   onPracticeStateChange?: (blockId: string, state: PracticeState) => void;
@@ -190,7 +197,7 @@ function BlockView({
   if (block.type === "transfer") return <TransferBlockView block={block} />;
   if (block.type === "visual") return <VisualBlockView block={block} />;
   if (block.type === "image") return <ImageBlockView block={block} />;
-  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} lessonVersion={lessonVersion} onLessonSaved={onLessonSaved} />;
+  if (block.type === "code") return <CodeBlockView block={block} courseId={courseId} lessonVersion={lessonVersion} lessonCreatedAt={lessonCreatedAt} onLessonSaved={onLessonSaved} />;
   if (block.type === "quiz") {
     // Keyed by its questions too: a quiz the writer rewrote under the same id
     // starts over instead of keeping answers chosen for other questions.
@@ -417,17 +424,19 @@ function CodeBlockView({
   block,
   courseId,
   lessonVersion,
+  lessonCreatedAt,
   onLessonSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
   lessonVersion?: number;
+  lessonCreatedAt?: number;
   /** A block saved by the learner: its lesson as stored. */
   onLessonSaved?: (lesson: Lesson) => void;
 }) {
   return (
     <BlockShell kind="code" title={block.title}>
-      <CodeBlockRunner block={block} courseId={courseId} lessonVersion={lessonVersion} onSaved={onLessonSaved} />
+      <CodeBlockRunner block={block} courseId={courseId} lessonVersion={lessonVersion} lessonCreatedAt={lessonCreatedAt} onSaved={onLessonSaved} />
     </BlockShell>
   );
 }

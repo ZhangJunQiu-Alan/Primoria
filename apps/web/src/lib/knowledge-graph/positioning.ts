@@ -104,8 +104,11 @@ export type FinalizeContext = {
   params: PositioningParams;
 };
 
-export const FALLBACK_MESSAGE =
-  "没找到匹配的内容,请重新输入更具体的学习目标,或联系我们添加相关课程内容。";
+export function fallbackMessage(language?: string | null): string {
+  return language?.startsWith("zh")
+    ? "没找到匹配的内容，请重新输入更具体的学习目标，或联系我们添加相关课程内容。"
+    : "Nothing in the library matches this goal yet. Try a more specific learning goal, or ask us to add the topic.";
+}
 
 export function resolvePositioningParams(overrides: Partial<PositioningParams> = {}): PositioningParams {
   const env = (key: string, fallback: number) => {
@@ -191,7 +194,7 @@ function subjectCandidateList(ctx: FinalizeContext): SubjectCandidate[] {
 export function safeDefault(ctx: FinalizeContext): PositioningResult {
   const top = ctx.candidates[0];
   if (!top) {
-    return { branch: "fallback", graphId: "", params: ctx.params, message: FALLBACK_MESSAGE, diagnostics: ctx.diagnostics };
+    return { branch: "fallback", graphId: "", params: ctx.params, message: fallbackMessage(ctx.language), diagnostics: ctx.diagnostics };
   }
   if (ctx.candidates.length >= 2) {
     const candidates = subjectCandidateList(ctx);
@@ -208,7 +211,7 @@ export function safeDefault(ctx: FinalizeContext): PositioningResult {
   }
   const root = firstTopicOf(top.graphId);
   if (!root) {
-    return { branch: "fallback", graphId: "", params: ctx.params, message: FALLBACK_MESSAGE, diagnostics: ctx.diagnostics };
+    return { branch: "fallback", graphId: "", params: ctx.params, message: fallbackMessage(ctx.language), diagnostics: ctx.diagnostics };
   }
   return {
     branch: "positioned",
@@ -231,7 +234,7 @@ export function finalizeStage2(decision: Stage2Decision | null, ctx: FinalizeCon
       branch: "fallback",
       graphId: ctx.candidates[0]?.graphId ?? "",
       params: ctx.params,
-      message: decision.message?.trim() || FALLBACK_MESSAGE,
+      message: decision.message?.trim() || fallbackMessage(ctx.language),
       diagnostics: ctx.diagnostics,
     };
   }

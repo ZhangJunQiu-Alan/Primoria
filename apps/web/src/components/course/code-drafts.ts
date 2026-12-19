@@ -25,6 +25,11 @@ export type CodeDraft = {
    * save could not be settled: the draft is kept, whatever its code, until the
    * learner takes the latest version or a later save lands. */
   readonly conflict: boolean;
+  /** The last refusal brought the lesson as the server holds it, and the reader
+   * has it: taking the latest version is dropping the draft. */
+  readonly latest: boolean;
+  /** The latest version is being fetched. */
+  readonly loading: boolean;
 };
 
 /** Why the last save did not go through; the editor words it in the course's
@@ -32,13 +37,18 @@ export type CodeDraft = {
 export type CodeDraftError =
   | { kind: "conflict" }
   | { kind: "unknown" }
-  | { kind: "failed"; status: number; message: string | null };
+  | { kind: "failed"; status: number; message: string | null }
+  | { kind: "refresh" };
 
 const drafts = new Map<string, CodeDraft>();
 const listeners = new Set<() => void>();
 let revision = 0;
 
-export const codeDraftKey = (courseId: string, blockId: string) => JSON.stringify([courseId, blockId]);
+/** A draft belongs to a block of one creation of its lesson: a lesson removed
+ * and created again (folder sync) can reuse its id and its blocks' ids, and a
+ * draft of the removed one must not stand in for the new block. */
+export const codeDraftKey = (courseId: string, blockId: string, lessonCreatedAt?: number | null) =>
+  JSON.stringify([courseId, blockId, lessonCreatedAt ?? null]);
 
 /** Work the server may not have: edits not saved, or a save not settled. */
 export function unsaved(draft: CodeDraft): boolean {
@@ -75,11 +85,11 @@ export function codeDraftsRevision(): number {
   return revision;
 }
 
-/** The drafts of one course's blocks, with their block ids. */
-export function codeDraftsOf(courseId: string): { blockId: string; key: string; draft: CodeDraft }[] {
+/** The drafts of one course's blocks. */
+export function codeDraftsOf(courseId: string): { key: string; draft: CodeDraft }[] {
   return [...drafts.entries()].flatMap(([key, draft]) => {
-    const [owner, blockId] = JSON.parse(key) as [string, string];
-    return owner === courseId ? [{ blockId, key, draft }] : [];
+    const [owner] = JSON.parse(key) as [string];
+    return owner === courseId ? [{ key, draft }] : [];
   });
 }
 
@@ -104,13 +114,56 @@ export function editCodeDraft(key: string, code: string, seed: { base: CodeBase;
     if (draft) set(key, { ...draft, code });
     return;
   }
-  set(key, { code, base: seed.base, known: seed.known, uncertain: null, saving: false, error: null, conflict: false });
+  set(key, { code, base: seed.base, known: seed.known, uncertain: null, saving: false, error: null, conflict: false, latest: false, loading: false });
 }
 
 /** Drop the draft (the learner chose the latest version). Not while a save
  * of it is on its way. */
 export function discardCodeDraft(key: string) {
-  if (!drafts.get(key)?.saving) set(key, undefined);
+  const draft = drafts.get(key);
+  if (draft && !draft.saving && !draft.loading) set(key, undefined);
+}
+
+/** The learner takes the latest version of a refused draft's block. When the
+ * refusal did not bring it (an answer cut short, a refusal of another kind),
+ * the course is read first and every lesson goes to the reader; the draft is
+ * dropped only once the reader has the block as the server holds it. A block
+ * no longer code there, or in another creation of its lesson, leaves the draft
+ * for recovery; a failed read keeps it. */
+export async function loadLatestCode(
+  key: string,
+  target: { courseId: string; blockId: string; onSaved?: (lesson: Lesson) => void },
+): Promise<void> {
+  const draft = drafts.get(key);
+  if (!draft || draft.saving || draft.loading) return;
+  if (draft.latest) {
+    set(key, undefined);
+    return;
+  }
+  patch(key, { loading: true, error: null });
+  let lessons: Lesson[] | null = null;
+  try {
+    const res = await fetch(`/api/courses/${target.courseId}`, { cache: "no-store" });
+    const data = res.ok ? ((await res.json().catch(() => null)) as { course?: { lessons?: unknown } } | null) : null;
+    const listed = data?.course?.lessons;
+    if (Array.isArray(listed)) {
+      lessons = listed.filter((lesson): lesson is Lesson =>
+        !!lesson && typeof lesson.id === "string" && typeof lesson.version === "number" && (lesson.blocks === null || Array.isArray(lesson.blocks)));
+    }
+  } catch {
+    lessons = null;
+  }
+  if (!lessons) {
+    patch(key, { loading: false, error: { kind: "refresh" } });
+    return;
+  }
+  for (const lesson of lessons) target.onSaved?.(lesson);
+  // Dropped only for the same block of the same creation of its lesson.
+  const [, , created] = JSON.parse(key) as [string, string, number | null];
+  const holder = lessons.find((lesson) => lesson.blocks?.some((block) => block.id === target.blockId));
+  const held = holder?.blocks?.find((block) => block.id === target.blockId);
+  if (held?.type === "code" && (created === null || holder?.createdAt === created)) set(key, undefined);
+  else patch(key, { loading: false });
 }
 
 /** Forget a draft the editor no longer shows (see showsDraft). */
@@ -129,9 +182,10 @@ export async function saveCodeDraft(
   target: { courseId: string; blockId: string; onSaved?: (lesson: Lesson) => void },
 ): Promise<void> {
   const start = drafts.get(key);
-  if (!start || start.saving || !unsaved(start)) return;
-  // A refusal stays until a save lands (it may be refused again).
-  patch(key, { saving: true, error: null });
+  if (!start || start.saving || start.loading || !unsaved(start)) return;
+  // A refusal stays until a save lands (it may be refused again); the lesson
+  // it brought may be older than what this save leaves on the server.
+  patch(key, { saving: true, error: null, latest: false });
 
   // Saved: what the server now holds. Refused: nothing was written (the error
   // says why). Unknown: it may have landed.
@@ -165,8 +219,8 @@ export async function saveCodeDraft(
     // A refusal carries the lesson as it is now, so "载入最新版本" shows what
     // the server holds rather than the reader's older copy.
     if (lessonOk) target.onSaved?.(lesson as Lesson);
-    if (res.status === 409) patch(key, { error: { kind: "conflict" }, conflict: true });
-    else patch(key, { error: { kind: "failed", status: res.status, message: typeof data?.error === "string" && data.error ? data.error : null } });
+    if (res.status === 409) patch(key, { error: { kind: "conflict" }, conflict: true, latest: lessonOk });
+    else patch(key, { error: { kind: "failed", status: res.status, message: typeof data?.error === "string" && data.error ? data.error : null }, latest: lessonOk });
     return res.status >= 500 ? "unknown" : "refused";
   };
 

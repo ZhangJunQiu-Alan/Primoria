@@ -3757,6 +3757,28 @@ cpk-web-inspector {
   font-size: 14px;
 }
 
+.copilot-restore-panel p {
+  max-width: 32ch;
+  margin: 0;
+  text-align: center;
+}
+
+.copilot-retry-button {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.copilot-retry-button:hover,
+.copilot-retry-button:focus-visible {
+  border-color: var(--coral);
+  color: var(--coral-ink);
+}
+
 .copilot-restore-dot {
   width: 10px;
   height: 10px;

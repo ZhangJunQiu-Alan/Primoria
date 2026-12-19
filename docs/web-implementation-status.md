@@ -49,7 +49,9 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   type, or in a lesson being written again is refused with 409 and writes
   nothing; the refusal carries the lesson as the server holds it, the
   learner's code stays in the editor (with "Load the latest version" to take
-  the server's code, even when no snapshot reached the reader), and a mind
+  the server's code: a refusal that did not bring the lesson, such as an answer
+  cut short or a 401, reads the course first, and the draft is dropped only
+  once the reader has the block; a failed read keeps it), and a mind
   map says so. A save whose outcome is unknown (the
   connection dropped, a server error, an unreadable answer) is sent again as
   it was before anything newer; the server takes a block that already holds
@@ -61,9 +63,13 @@ page/API evidence and explicit implementation-versus-verification boundaries.
   block as the reader has it only when nothing would be lost (no unsaved
   edit, no save on its way, unsettled or refused) and the reader's lesson is
   as new as the draft's last save. The editor takes in a new value in the
-  commit that shows it, so keys typed in the same moment go to what is shown
+  commit that shows it, so keys typed in the same moment go to what is shown,
+  and takes code with CRLF or CR line breaks in CodeMirror's `\n` form
   (tests run the shipped `@uiw/react-codemirror`). A lesson id recreated after
-  its lesson was removed (folder sync) is ordered by creation time first. A mind map
+  its lesson was removed (folder sync) is ordered by creation time first; a
+  draft belongs to one creation of its lesson, so an old draft is offered for
+  recovery instead of standing in for the new block, and the reader follows
+  the job of a requested lesson that came back planned until it is published. A mind map
   saves one change at a time after a short pause, including undo and redo
   (which Mind Elixir does not report) and a topic still open for typing when
   the page is hidden or the step is left (Escape and an empty topic save
@@ -187,6 +193,14 @@ Browser CopilotKit
 → internal POST /agent
 → apps/agent/src/graph.mjs
 ```
+
+The chat panel is wrapped in an error boundary: a chat that fails to render
+shows "Reload the chat" in its panel and leaves the course page working.
+`@copilotkit/react-core@1.55.2-next.1` is patched
+(`patches/@copilotkit__react-core@1.55.2-next.1.patch`, listed in
+`pnpm-workspace.yaml`): its built-in state renderer threw "Agent not found"
+while the runtime's agent list was still loading or failed, and now renders
+nothing then. Drop the patch when upgrading past a release that fixes it.
 
 Visualization is catalog-first:
 
@@ -327,7 +341,9 @@ boundary coverage for the 10 China/Singapore graphs. The curriculum gate keeps
 shared school subjects behind explicit goal context, explicit learner facts, or
 clarification before course creation. Subjects are read from the learner's own
 goal: intake answers added to it (such as "Math or science coursework") can
-narrow the curriculum but do not name a second subject.
+narrow the curriculum but do not name a second subject, and the deterministic
+subject rules apply to the learner's goal alone. A goal that matches nothing
+gets the fallback message in the Tutor's language.
 
 ## Remaining hardening
 

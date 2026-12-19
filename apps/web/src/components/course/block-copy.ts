@@ -37,6 +37,7 @@ const en = {
     conflict: "This code was changed somewhere else (for example, the AI assistant rewrote it), so this save did not go through. Your changes are still here: copy them first, then choose “Load the latest version” to see the new code.",
     unknown: "No answer came back from the save (the connection dropped). Save again to retry.",
     saveFailed: "Save failed ({status})",
+    refreshFailed: "The latest version could not be loaded. Your changes are still here; check the connection and try again.",
   },
   recovery: {
     changed: "A code block you edited was changed into something else or removed (for example, the AI assistant rewrote the course), and your changes were not saved. Copy them before you discard them.",
@@ -81,6 +82,7 @@ const zh: BlockCopy = {
     conflict: "这段代码在别处被改过（例如 AI 助手改写了它），这次保存没有生效。你的修改还在：可以先复制，再点“载入最新版本”看新的内容。",
     unknown: "没有收到保存结果（网络中断），再点一次保存会重试。",
     saveFailed: "保存失败（{status}）",
+    refreshFailed: "没能载入最新版本，你的修改还在。请检查网络后重试。",
   },
   recovery: {
     changed: "你修改过的一个代码块已被改成别的内容或删除（例如 AI 助手改写了课程），修改没有保存。可以先复制，再丢弃。",

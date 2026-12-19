@@ -389,6 +389,11 @@ async function createCourse() {
     break;
   }
   check(tutorCourse && tutorCourse !== firstCourse, "Tutor did not create a distinct course");
+  // The request names a subject the library has: the course must be in it.
+  const read = await page.request.get(new URL(`/api/courses/${tutorCourse}`, base).href);
+  check(read.ok(), "Course read HTTP " + read.status());
+  const graphId = (await read.json()).course?.graphId ?? null;
+  check(graphId === "linear_algebra", "Tutor built the course in " + (graphId ?? "no graph") + ", not linear_algebra");
   await go("/library");
   const title = loc(`.library-card-title[href="/course/${tutorCourse}/outline"], .library-row-name a[href="/course/${tutorCourse}/outline"]`).first();
   await title.waitFor();

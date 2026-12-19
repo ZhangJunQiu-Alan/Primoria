@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import type { Course } from "@/lib/courses/types";
 import { blockCopyFor } from "@/components/course/block-copy";
-import { codeDraftsOf, codeDraftsRevision, discardCodeDraft, subscribeCodeDrafts, unresolved } from "@/components/course/code-drafts";
+import { codeDraftKey, codeDraftsOf, codeDraftsRevision, discardCodeDraft, subscribeCodeDrafts, unresolved } from "@/components/course/code-drafts";
 
 /** Code a learner edited in a block the course no longer has as code (the
  * assistant rewrote it into another type, removed it, or its lesson is being
@@ -12,10 +12,15 @@ import { codeDraftsOf, codeDraftsRevision, discardCodeDraft, subscribeCodeDrafts
 export function CodeDraftRecovery({ course, removed = false }: { course: Course; removed?: boolean }) {
   useSyncExternalStore(subscribeCodeDrafts, codeDraftsRevision, codeDraftsRevision);
   const [copied, setCopied] = useState<string | null>(null);
-  const codeBlocks = new Set(
-    removed ? [] : course.lessons.flatMap((lesson) => lesson.blocks ?? []).filter((block) => block.type === "code").map((block) => block.id),
+  // The drafts an editor can show: code blocks of the lessons as they are now,
+  // each of its own lesson's creation.
+  const shown = new Set(
+    removed
+      ? []
+      : course.lessons.flatMap((lesson) =>
+          (lesson.blocks ?? []).filter((block) => block.type === "code").map((block) => codeDraftKey(course.id, block.id, lesson.createdAt))),
   );
-  const orphans = codeDraftsOf(course.id).filter(({ blockId, draft }) => !codeBlocks.has(blockId) && unresolved(draft));
+  const orphans = codeDraftsOf(course.id).filter(({ key, draft }) => !shown.has(key) && unresolved(draft));
   if (orphans.length === 0) return null;
   const copy = blockCopyFor(course.language).recovery;
   return (

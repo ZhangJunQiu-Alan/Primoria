@@ -11,8 +11,8 @@ import { fill, useBlockCopy, type BlockCopy } from "@/components/course/block-co
 import { runnableLanguage, type RunPhase, type RunResult } from "@/lib/code-runner";
 import {
   codeDraftKey,
-  discardCodeDraft,
   editCodeDraft,
+  loadLatestCode,
   getCodeDraft,
   pruneCodeDraft,
   saveCodeDraft,
@@ -29,9 +29,14 @@ function phaseLabel(phase: RunPhase, copy: BlockCopy["code"]): string {
   return phase === "loading-runtime" ? copy.loadingRuntime : copy.running;
 }
 
+function editorText(code: string): string {
+  return code.replace(/\r\n?/g, "\n");
+}
+
 function saveErrorText(error: CodeDraftError, copy: BlockCopy["code"]): string {
   if (error.kind === "conflict") return copy.conflict;
   if (error.kind === "unknown") return copy.unknown;
+  if (error.kind === "refresh") return copy.refreshFailed;
   return error.message ?? fill(copy.saveFailed, { status: error.status });
 }
 
@@ -49,16 +54,19 @@ export function CodeBlockView({
   block,
   courseId,
   lessonVersion,
+  lessonCreatedAt,
   onSaved,
 }: {
   block: CodeBlock;
   courseId?: string;
   /** The version of the reader's copy of the block's lesson. */
   lessonVersion?: number;
+  /** When that lesson was created: drafts belong to one creation of it. */
+  lessonCreatedAt?: number;
   /** Each save's lesson as stored, for the reader's copy of the course. */
   onSaved?: (lesson: Lesson) => void;
 }) {
-  const key = courseId ? codeDraftKey(courseId, block.id) : null;
+  const key = courseId ? codeDraftKey(courseId, block.id, lessonCreatedAt) : null;
   const draft = useShownDraft(key, lessonVersion);
   // A draft keeps its editor, in the language it was written in, when the
   // block is rewritten into one that cannot run here.
@@ -127,7 +135,10 @@ function RunnableCodeBlock({
   const conflict = !!draft?.conflict;
   const running = phase !== null;
   const canSave = !!courseId && !!draftKey && dirty && !saving;
-  const canRestore = code !== originalCode;
+  const canRestore = editorText(code) !== editorText(originalCode);
+  // CodeMirror keeps "\n" line breaks: the editor is given and compared with
+  // that form of the code (the draft and its base keep the source as stored).
+  const editorCode = useMemo(() => editorText(code), [code]);
 
   // The editor shows `code` in the same commit that changes it for any reason
   // but the learner's typing (a rewrite taken in, a draft discarded). Left to
@@ -141,14 +152,14 @@ function RunnableCodeBlock({
     const editor = view.current;
     if (!editor) return;
     const shown = editor.state.doc.toString();
-    if (shown === code) return;
+    if (shown === editorCode) return;
     syncing.current = true;
     try {
-      editor.dispatch({ changes: { from: 0, to: shown.length, insert: code } });
+      editor.dispatch({ changes: { from: 0, to: shown.length, insert: editorCode } });
     } finally {
       syncing.current = false;
     }
-  }, [code]);
+  }, [editorCode]);
 
   // What the editor showed at the last commit, for keys typed before the
   // next one (a stale closure would start a draft from an older block).
@@ -211,7 +222,7 @@ function RunnableCodeBlock({
       <div className="course-code-runner" data-language={language}>
         <div className="course-code-editor">
           <CodeMirror
-            value={code}
+            value={editorCode}
             extensions={extensions}
             editable={!running}
             onChange={handleChange}
@@ -246,7 +257,12 @@ function RunnableCodeBlock({
           <div className="course-code-save-error">
             {saveErrorText(draft.error, copy)}
             {draft.conflict && draftKey ? (
-              <button type="button" className="course-code-btn discard" onClick={() => discardCodeDraft(draftKey)} disabled={saving}>
+              <button
+                type="button"
+                className="course-code-btn discard"
+                onClick={() => { if (courseId) void loadLatestCode(draftKey, { courseId, blockId: block.id, onSaved }); }}
+                disabled={saving || draft.loading}
+              >
                 {copy.loadLatest}
               </button>
             ) : null}

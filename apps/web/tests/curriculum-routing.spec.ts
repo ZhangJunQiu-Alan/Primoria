@@ -185,6 +185,40 @@ describe("curriculum routing policy", () => {
     expect(unscoped.result.branch).toBe("clarify_subject");
   });
 
+  it("applies subject rules to the learner's goal, not to an intake answer", async () => {
+    const rootOf = (graphId: string) => [...getTopicGraph(graphId).topics].sort((a, b) => a.defaultOrder - b.defaultOrder)[0]!;
+    const searchKnowledgeGraphNodes = vi.fn(async (input: { query: string; graphId?: string }) => {
+      const graphId = input.graphId ?? "deep_learning";
+      const root = rootOf(graphId);
+      return {
+        encodedQuery: encodeKnowledgeGraphQuery(input.query),
+        graphId,
+        modelVersion: "test-model",
+        topK: 15,
+        results: [{
+          graphId, kind: "topic" as const, nodeId: root.topicId, name: root.name, description: null,
+          topicId: null, topicName: null, embedText: root.name, modelVersion: "test-model", distance: 0.1, similarity: 0.9,
+        }],
+      };
+    });
+    const runStage2Positioning = vi.fn(async (input: { graphs: { graphId: string }[] }) => ({
+      outcome: "positioned" as const, graphId: input.graphs[0]!.graphId, mode: "subject_start" as const, startTopicId: rootOf(input.graphs[0]!.graphId).topicId,
+    }));
+    const deps = { searchKnowledgeGraphNodes, runStage2Positioning } as never;
+    // Linear algebra is the learner's background, not the subject asked for.
+    const deep = "I want to learn deep learning";
+    const background = await positionLearningGoal({ query: `${deep}. purpose: I want to apply my linear algebra background`, learnerGoal: deep, language: "en" }, deps);
+    expect(background.result).toMatchObject({ branch: "positioned", graphId: "deep_learning" });
+    // A later interest named in an answer does not take the course out of the library.
+    const aLevel = "I want a course in Cambridge International A-Level Mathematics";
+    const later = await positionLearningGoal({ query: `${aLevel}. purpose: Artificial intelligence coursework later`, learnerGoal: aLevel, language: "en" }, deps);
+    expect(later.result).toMatchObject({ branch: "positioned", graphId: "a_level_mathematics" });
+    // Both subjects in the learner's own goal keep the rule.
+    const both = "linear algebra for deep learning";
+    const scoped = await positionLearningGoal({ query: `${both}. purpose: Personal interest`, learnerGoal: both, language: "en" }, deps);
+    expect(scoped.result).toMatchObject({ branch: "positioned", graphId: "linear_algebra", mode: "goal_scoped" });
+  });
+
   it("still takes the curriculum from an intake answer", () => {
     const learnerGoal = "I want to learn mathematics";
     expect(resolveCurriculumRoute({ query: `${learnerGoal}. purpose: Singapore H2 exam`, subjectQuery: learnerGoal })).toMatchObject({

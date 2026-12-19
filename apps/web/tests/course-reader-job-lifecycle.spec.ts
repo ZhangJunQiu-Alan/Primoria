@@ -176,6 +176,67 @@ describe("the reader when the lesson's job stops without publishing", () => {
   }, 20_000);
 });
 
+describe("the reader when its lesson is removed and created again while it waits", () => {
+  // Folder sync removes the lesson and creates it again under the same id: it
+  // comes back planned, its old job gone with it, and a new job may write it.
+  function recreatedServer() {
+    const state = { phase: "preview" as "preview" | "removed" | "rewriting" | "published", courseReads: 0 };
+    const recreated = (lesson: Partial<Course["lessons"][number]>) =>
+      course({ createdAt: 2, version: 1, status: "planned", blocks: null, ...lesson } as never);
+    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+    const second = { ...job("running"), id: "job-2" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/lesson-generation-jobs")) {
+        if (state.phase === "preview") return json({ jobs: [job("running")] });
+        if (state.phase === "removed") return json({ jobs: [] });
+        return json({ jobs: [state.phase === "rewriting" ? second : { ...second, status: "completed", stage: "completed" }] });
+      }
+      if (url === "/api/courses/c1") {
+        state.courseReads += 1;
+        if (state.phase === "preview") return json({ course: course({ createdAt: 1 } as never) });
+        if (state.phase === "published") {
+          return json({ course: recreated({ status: "generated", version: 3, blocks: [quiz] }) });
+        }
+        return json({ course: recreated({}) });
+      }
+      return json({});
+    }));
+    return state;
+  }
+
+  it("follows the new lesson's job until it is published, having missed the removal", async () => {
+    const server = recreatedServer();
+    const container = await mount();
+    await waitFor(() => expect(container.querySelector(".course-quiz")).not.toBeNull());
+    server.phase = "rewriting";
+    // The planned lesson is not shown, but its running job is.
+    await waitFor(() => {
+      expect(container.querySelector(".course-quiz")).toBeNull();
+      expect(container.querySelector(".lesson-pending h2")?.textContent).toBe("First");
+    });
+    server.phase = "published";
+    await waitFor(() => {
+      expect(container.querySelector(".lesson-pending")).toBeNull();
+      expect(container.querySelector(".course-quiz")).not.toBeNull();
+    }, 10_000);
+  }, 25_000);
+
+  it("stops when the lesson came back with no job to follow", async () => {
+    const server = recreatedServer();
+    const container = await mount();
+    await waitFor(() => expect(container.querySelector(".course-quiz")).not.toBeNull());
+    server.phase = "removed";
+    await waitFor(() => {
+      expect(container.querySelector(".course-quiz")).toBeNull();
+      expect(container.textContent).toContain("Lesson content is not ready yet.");
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 3_000)));
+    const reads = server.courseReads;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 6_000)));
+    expect(server.courseReads).toBe(reads);
+  }, 25_000);
+});
+
 describe("the reader when an accepted remediation's course is deleted", () => {
   it("closes the waiting dialog, says the course was removed, and stops polling", async () => {
     let accepted = false;

@@ -140,6 +140,8 @@ export const dictionaries = {
       thisLesson: "这一节课",
       retryCourseBuild: "重试建课",
       pickSubject: "选择一个学科开始",
+      chatFailed: "对话暂时无法显示，课程内容不受影响。",
+      retryChat: "重新载入对话",
       goalNotPlaced: "无法定位这个学习目标，请重新输入更具体的内容。",
       chatQuiz: { label: "自测", submit: "提交答案", score: "得分：{score} / {total}", allCorrect: "全部正确", single: "单选", multi: "多选", truefalse: "判断", correct: "✓ 正确", wrong: "✗ 错误", true: "正确 ✓", false: "错误 ✗" },
       courseBuildErrors: {
@@ -1375,6 +1377,8 @@ export const dictionaries = {
       thisLesson: "this lesson",
       retryCourseBuild: "Retry course creation",
       pickSubject: "Pick a subject to start",
+      chatFailed: "The chat could not be shown. Your course is not affected.",
+      retryChat: "Reload the chat",
       goalNotPlaced: "Primoria could not place this learning goal. Try describing it more specifically.",
       chatQuiz: { label: "Self-check", submit: "Submit answers", score: "Score: {score} / {total}", allCorrect: "All correct", single: "Single choice", multi: "Multiple choice", truefalse: "True or false", correct: "✓ Correct", wrong: "✗ Incorrect", true: "True ✓", false: "False ✗" },
       courseBuildErrors: {

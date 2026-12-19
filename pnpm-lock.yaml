@@ -61,6 +61,9 @@ patchedDependencies:
   '@copilotkit/a2ui-renderer@1.55.2-next.1':
     hash: eadc4803fcf47722f806d8a52c9dc1645018185e0f22baddef3f9764f70a0f79
     path: patches/@copilotkit__a2ui-renderer@1.55.2-next.1.patch
+  '@copilotkit/react-core@1.55.2-next.1':
+    hash: f5db6fa3a0597cccbe2c497c70121a8317521aacb8b9f79eaa29512346d64398
+    path: patches/@copilotkit__react-core@1.55.2-next.1.patch
   mem0ai@3.0.8:
     hash: e7c997d44e926ec56e00057f2ef3a618af4ebacfd9cd00df8b6e4237b016c12a
     path: patches/mem0ai@3.0.8.patch
@@ -144,7 +147,7 @@ importers:
         version: 6.2.1
       '@copilotkit/react-core':
         specifier: 1.55.2-next.1
-        version: 1.55.2-next.1(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))
+        version: 1.55.2-next.1(patch_hash=f5db6fa3a0597cccbe2c497c70121a8317521aacb8b9f79eaa29512346d64398)(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))
       '@copilotkit/react-ui':
         specifier: 1.55.2-next.1
         version: 1.55.2-next.1(@ag-ui/core@1.0.1(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a)))(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))
@@ -7575,7 +7578,7 @@ snapshots:
 
   '@copilotkit/license-verifier@0.0.1-a1': {}
 
-  '@copilotkit/react-core@1.55.2-next.1(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))':
+  '@copilotkit/react-core@1.55.2-next.1(patch_hash=f5db6fa3a0597cccbe2c497c70121a8317521aacb8b9f79eaa29512346d64398)(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))':
     dependencies:
       '@ag-ui/client': 0.0.52
       '@ag-ui/core': 0.0.52(patch_hash=97480421f9492c555a4020960220d60ef2194c07a05880d417ec013e890b676b)
@@ -7618,7 +7621,7 @@ snapshots:
 
   '@copilotkit/react-ui@1.55.2-next.1(@ag-ui/core@1.0.1(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a)))(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))':
     dependencies:
-      '@copilotkit/react-core': 1.55.2-next.1(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))
+      '@copilotkit/react-core': 1.55.2-next.1(patch_hash=f5db6fa3a0597cccbe2c497c70121a8317521aacb8b9f79eaa29512346d64398)(@types/mdast@4.0.4)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(graphql@16.14.0)(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a))
       '@copilotkit/runtime-client-gql': 1.55.2-next.1(@ag-ui/core@1.0.1(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a)))(graphql@16.14.0)(react@19.2.6)
       '@copilotkit/shared': 1.55.2-next.1(@ag-ui/core@1.0.1(zod@4.6.6(patch_hash=b6e8532641dedee209ff65fb4f70ee37b1e1aad536f16c70bd5e9d58366a1a9a)))
       '@headlessui/react': 2.2.10(react-dom@19.2.6(react@19.2.6))(react@19.2.6)

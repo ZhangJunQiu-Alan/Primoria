@@ -130,6 +130,24 @@ describe("the code editor as shipped", () => {
     expect(body).toEqual({ type: "code", code: "console.log(2)\nprint(3)", base: { code: "console.log(2)", language: "javascript" } });
   });
 
+  it("shows a rewrite with CRLF or CR line breaks as it saves it, typed into at once", async () => {
+    for (const [index, source] of ["print(1)\r\nprint(2)", "print(1)\rprint(2)"].entries()) {
+      await rewrite({ ...opened, code: source });
+      expect(shown()).toBe("print(1)\nprint(2)");
+      await append(`\nprint(${3 + index})`);
+      await act(async () => { await tick(300); });
+      // The wrapper's late update does not take the typed line back out.
+      expect(shown()).toBe(`print(1)\nprint(2)\nprint(${3 + index})`);
+      expect(draft()).toMatchObject({ code: `print(1)\nprint(2)\nprint(${3 + index})`, base: { code: source } });
+      await act(async () => { container.querySelector<HTMLButtonElement>(".course-code-btn.save")!.click(); await tick(); });
+      const body = JSON.parse(fetchMock.mock.calls.at(-1)![1].body as string);
+      expect(body).toEqual({ type: "code", code: `print(1)\nprint(2)\nprint(${3 + index})`, base: { code: source, language: "python" } });
+      await act(async () => { await tick(300); });
+      expect(shown()).toBe(`print(1)\nprint(2)\nprint(${3 + index})`);
+      expect(container.querySelector(".course-code-btn.save")?.textContent).not.toContain("*");
+    }
+  });
+
   it("shows a draft discarded for the latest version at once", async () => {
     server.block = { ...opened, code: "print(5)" };
     server.version += 1;

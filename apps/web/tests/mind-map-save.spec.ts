@@ -325,7 +325,7 @@ describe("the reader's copy of the course", () => {
     const renderer = read("src/components/course/block-renderer.tsx");
     expect(renderer).toMatch(/block\.type === "mind_map"\) return <MindMapBlockView block=\{block\} courseId=\{courseId\} onLessonSaved=\{onLessonSaved\} \/>/);
     expect(renderer).toMatch(/<MindMapBlockRenderer block=\{block\} courseId=\{courseId\} onSaved=\{onLessonSaved\} \/>/);
-    expect(renderer).toMatch(/<CodeBlockRunner block=\{block\} courseId=\{courseId\} lessonVersion=\{lessonVersion\} onSaved=\{onLessonSaved\} \/>/);
+    expect(renderer).toMatch(/<CodeBlockRunner block=\{block\} courseId=\{courseId\} lessonVersion=\{lessonVersion\} lessonCreatedAt=\{lessonCreatedAt\} onSaved=\{onLessonSaved\} \/>/);
     const detail = read("src/components/course/course-detail-client.tsx");
     expect(detail).toMatch(/setCourse\(\(prev\) => applySavedLesson\(prev, lesson\)\)/);
     // Every whole course the reader is given merges by version.

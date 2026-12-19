@@ -15,7 +15,7 @@ import type { CourseAISelectedTextContext } from "./course-ai-assistant-panel";
 import { useLessonGenerationJobs } from "@/hooks/use-lesson-generation-jobs";
 import { useDialogFocus } from "@/hooks/use-dialog-focus";
 import type { Course, CourseBlock, Lesson } from "@/lib/courses/types";
-import { currentCourseLesson, currentLessonBlocks } from "@/lib/courses/types";
+import { currentCourseLesson, currentLessonBlocks, sortedCourseLessons } from "@/lib/courses/types";
 import type { LessonGenerationJobSummary } from "@/lib/courses/lesson-generation-jobs";
 import { lessonGenerationStageLabel, isLessonGenerationActive } from "@/lib/courses/lesson-generation-labels";
 import { useLearningProgressRecommendation } from "@/hooks/use-learning-progress-recommendation";
@@ -566,8 +566,21 @@ export function CourseDetailClient({
     selectedTextContext && blocks.some((block) => block.id === selectedTextContext.blockId)
       ? selectedTextContext
       : null;
-  const currentLessonJob = currentLessonId ? jobsByLessonId.get(currentLessonId) : undefined;
+  // The lesson the reader waits on when it shows none: the one the URL asks
+  // for, else the next unfinished one not yet written. A planned lesson is not
+  // shown, but its job is followed (a lesson removed and created again comes
+  // back planned while its new job runs) until the course has it written.
+  const followedLesson = useMemo(() => {
+    if (currentLesson) return currentLesson;
+    const lessons = sortedCourseLessons(course);
+    return (initialLessonId ? lessons.find((lesson) => lesson.id === initialLessonId) : undefined)
+      ?? lessons.find((lesson) => lesson.progress !== "completed" && lesson.status !== "generated")
+      ?? null;
+  }, [course, currentLesson, initialLessonId]);
+  const followedLessonId = followedLesson?.id ?? null;
+  const currentLessonJob = followedLessonId ? jobsByLessonId.get(followedLessonId) : undefined;
   const currentLessonJobActive = currentLessonJob ? isLessonGenerationActive(currentLessonJob) : false;
+  const pendingLesson = currentLesson ?? (currentLessonJobActive ? followedLesson : null);
 
   // Progressive rendering: while the open lesson is still generating, the worker
   // publishes a growing in-order prefix of blocks into the (still "generating")
@@ -575,7 +588,7 @@ export function CourseDetailClient({
   // waiting for the whole lesson. Keyed on the stable active flag (not `course`),
   // so setCourse below doesn't restart the interval.
   useEffect(() => {
-    if (!currentLessonId || !currentLessonJobActive || courseRemoved) return;
+    if (!followedLessonId || !currentLessonJobActive || courseRemoved) return;
     let cancelled = false;
     const controller = new AbortController();
     const tick = async () => {
@@ -599,15 +612,15 @@ export function CourseDetailClient({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [course.id, currentLessonId, currentLessonJobActive, courseRemoved]);
+  }, [course.id, followedLessonId, currentLessonJobActive, courseRemoved]);
 
   // The shown lesson out of step with its job once that job stops: published
   // but still shown as a preview, or shown as generating with no job running
   // (it failed — the lesson is back to planned — or went with the lesson).
   // The course and its jobs are read again until they agree; a failed read is
   // retried on the next tick, and a course that is gone stops it.
-  const lessonOutOfStep = Boolean(currentLesson) && !currentLessonJobActive && !courseRemoved && (
-    currentLessonJob?.status === "completed" ? currentLesson?.status !== "generated" : currentLesson?.status === "generating"
+  const lessonOutOfStep = Boolean(followedLesson) && !currentLessonJobActive && !courseRemoved && (
+    currentLessonJob?.status === "completed" ? followedLesson?.status !== "generated" : followedLesson?.status === "generating"
   );
   useEffect(() => {
     if (!lessonOutOfStep) return;
@@ -921,12 +934,13 @@ export function CourseDetailClient({
                     contentLanguage={course.language}
                     onLessonSaved={applySaved}
                     lessonVersion={currentLesson?.version}
+                    lessonCreatedAt={currentLesson?.createdAt}
                     lessonGenerating={currentLesson?.status !== "generated"}
                     onPracticeStateChange={reportPracticeState}
                   />
                 </div>
               ) : (
-                <CourseLessonPendingState course={course} lesson={currentLesson} job={currentLessonJob} />
+                <CourseLessonPendingState course={course} lesson={pendingLesson} job={pendingLesson ? currentLessonJob : undefined} />
               )}
             </div>
           </main>

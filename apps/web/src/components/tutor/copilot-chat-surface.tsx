@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Component, Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CopilotChat,
   CopilotChatAssistantMessage,
@@ -571,7 +571,46 @@ export function CopilotRestorePanel() {
   );
 }
 
-export function PrimoriaCopilotChatSurface({
+/** A chat that fails to render stays in its panel: the course or page around
+ * it keeps working, and the learner can load the chat again. */
+class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean; attempt: number }> {
+  state = { failed: false, attempt: 0 };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error("[tutor] chat failed to render", error);
+  }
+
+  render() {
+    if (this.state.failed) {
+      return <ChatFailedPanel onRetry={() => this.setState((state) => ({ failed: false, attempt: state.attempt + 1 }))} />;
+    }
+    return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
+  }
+}
+
+function ChatFailedPanel({ onRetry }: { onRetry: () => void }) {
+  const t = useT();
+  return (
+    <div className="copilot-restore-panel" role="alert">
+      <p>{t.tutor.chatFailed}</p>
+      <button type="button" className="copilot-retry-button" onClick={onRetry}>{t.tutor.retryChat}</button>
+    </div>
+  );
+}
+
+export function PrimoriaCopilotChatSurface(props: Parameters<typeof ChatSurface>[0]) {
+  return (
+    <ChatErrorBoundary key={props.threadId}>
+      <ChatSurface {...props} />
+    </ChatErrorBoundary>
+  );
+}
+
+function ChatSurface({
   threadId,
   title,
   placeholder = "Ask anything, or ask for an interactive visualization…",
